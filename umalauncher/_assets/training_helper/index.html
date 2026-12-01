@@ -526,6 +526,131 @@
     .modern-gl-panel{overflow:visible}
     .modern-context-panels{width:calc(var(--mth-grid-width) + 2px);max-width:100%;margin:0 auto 5px;padding:5px;overflow-x:auto;border:1px solid var(--mth-grid-line);border-radius:5px;background:var(--mth-card);font-size:11px;scrollbar-width:thin}.modern-context-after{margin-top:5px;margin-bottom:0}.modern-context-panels table{width:100%;border-collapse:collapse;font-size:11px}.modern-context-panels th,.modern-context-panels td{padding:3px;border:1px solid var(--mth-grid-line);text-align:center}.modern-context-panels p{margin:2px 0}.modern-context-panels img{max-width:none}
     @media(max-width:360px){#modern-training-helper{padding:4px 2px;font-size:12px}.modern-header{padding:3px 5px 4px}.modern-header-main{gap:3px}.modern-run-scenario{font-size:11px}.modern-run-turn{font-size:9px}.modern-vital{gap:2px;padding:0 3px}.modern-energy-row{grid-template-columns:minmax(0,1fr) 44px;gap:4px}.modern-vital-mood{height:17px}.modern-vital>strong{font-size:11px}.modern-vitals small{font-size:8px}.modern-facility-stat{font-size:12px}}
+    .modern-row-value > div.gm-facility-fragment {
+      height: 1lh;
+      flex-wrap: nowrap;
+      gap: 2px;
+    }
+    .modern-row-value .gm-facility-fragment img {
+      width: auto;
+      height: 18px;
+    }
+    .modern-row-value .gm-facility-fragment span {
+      font-size: 12px;
+      line-height: 1;
+    }
+    .modern-gm-panel, .modern-gm-detail-content {
+      display: grid;
+      gap: 4px;
+    }
+    .modern-gm-details > summary {
+      padding: 2px 0;
+      color: var(--mth-muted);
+      cursor: pointer;
+    }
+    .modern-gm-details > summary:is(:hover, :focus-visible) {
+      color: var(--mth-text);
+    }
+    .modern-gm-detail-content {
+      margin-top: 3px;
+    }
+    .modern-gm-panel:not(:first-child) {
+      margin-top: 5px;
+    }
+    .modern-gm-board-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .modern-gm-board-header span, .modern-gm-goddesses span {
+      color: var(--mth-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .modern-gm-fragments, .modern-gm-goddesses, .modern-gm-actions, .modern-gm-crystals ol {
+      display: grid;
+      gap: 2px;
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+    .modern-gm-fragments {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
+    .modern-gm-fragments li {
+      display: grid;
+      place-items: center;
+      min-width: 0;
+      height: 32px;
+      border: 1px solid var(--mth-grid-line);
+      border-radius: 3px;
+    }
+    .modern-gm-fragments li:nth-child(4n + 1) {
+      border-color: #d97577;
+    }
+    .modern-gm-fragments img {
+      display: block;
+      max-width: 100%;
+      max-height: 30px;
+      object-fit: contain;
+    }
+    .modern-gm-crystals, .modern-gm-ready {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px 5px;
+    }
+    .modern-gm-crystals ol {
+      display: flex;
+      align-items: center;
+    }
+    .modern-gm-crystals ol + ol {
+      padding-inline-start: 4px;
+      border-inline-start: 1px solid var(--mth-grid-line);
+    }
+    .modern-gm-crystals li {
+      display: grid;
+      place-items: center;
+      width: 22px;
+      height: 24px;
+    }
+    .modern-gm-crystals img, .modern-gm-actions img {
+      display: block;
+      width: 22px;
+      height: 24px;
+      object-fit: contain;
+    }
+    .modern-gm-ready strong {
+      color: var(--mth-text);
+    }
+    .modern-gm-goddesses, .modern-gm-actions {
+      grid-template-columns: repeat(auto-fit, minmax(min(80px, 100%), 1fr));
+    }
+    .modern-gm-goddesses li {
+      display: flex;
+      flex-direction: column;
+      padding: 2px 4px;
+      font-size: 10px;
+      overflow-wrap: anywhere;
+    }
+    .modern-gm-goddesses li + li {
+      border-inline-start: 1px solid var(--mth-grid-line);
+    }
+    .modern-gm-active {
+      color: var(--accent);
+    }
+    .modern-gm-actions li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1px;
+      align-items: center;
+      justify-content: center;
+      padding-top: 2px;
+      border-top: 1px solid var(--mth-grid-line);
+      font-size: 10px;
+    }
+    .modern-gm-actions strong {
+      color: var(--accent);
+    }
   </style>
 </head>
 <body>
@@ -623,6 +748,7 @@
 
       const state = {
         configured: false,
+        gmDetailsOpen: false,
         drawerExpanded: false,
         eventActive: false,
         eventSourceAvailable: false,
@@ -1279,7 +1405,15 @@
 
       window.UL_UPDATE_DASHBOARD = function UL_UPDATE_DASHBOARD(html, scheduleEnabled) {
         const previousScrollTop = dashboardScroll.scrollTop;
+        const previousDetails = dashboardMount.querySelector(".modern-gm-details");
+        const restoreDetailsFocus = previousDetails?.contains(document.activeElement);
+        if (previousDetails) state.gmDetailsOpen = previousDetails.open;
         dashboardMount.innerHTML = typeof html === "string" ? html : "";
+        const details = dashboardMount.querySelector(".modern-gm-details");
+        if (details) {
+          details.open = state.gmDetailsOpen;
+          if (restoreDetailsFocus) details.querySelector("summary").focus({preventScroll: true});
+        }
         scheduleButton.hidden = !Boolean(scheduleEnabled);
         updateDashboardStatDeltas();
         const maximumScrollTop = Math.max(

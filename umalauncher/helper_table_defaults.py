@@ -472,38 +472,39 @@ class GrandMastersFragmentsRow(hte.Row):
     modern_column_width = 52
     long_name = "Grand Masters fragments"
     short_name = "Fragments"
-    description = "[Scenario-specific] Shows the total Grand Masters fragments on each facility. Hidden in other scenarios."
+    description = "[Scenario-specific] Shows the Insight Fragment offered at each facility and marks double rewards."
 
     def __init__(self):
         super().__init__()
         self.settings = GrandMastersFragmentsSettings()
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 5:
+        if not game_state or next(iter(game_state.values()))['scenario_id'] != 5:
+            return []
+        if not any(command.get('gm_fragment') for command in game_state.values()):
             return []
 
         cells = [hte.Cell(self.short_name, title=self.description)]
 
         for command in game_state.values():
-            fragment_id = command['gm_fragment']
-            is_double = bool(command['gm_fragment_double'])
-
-            cell_text = f"<div style=\"display: flex; align-items: center; justify-content: center;\"><img src=\"{util.get_gm_fragment_dict()[fragment_id]}\" height=\"30\" width=\"28\" />"
-
-            if is_double:
-                cell_text += "<div>x2</div>"
-            
-            cell_text += "</div>"
-
-            cells.append(hte.Cell(cell_text, bold=True, color=self.settings.double_color.value))
+            fragment_id = command.get('gm_fragment')
+            if not fragment_id:
+                cells.append(hte.Cell())
+                continue
+            icon = hte.render_gm_fragment(fragment_id)
+            quantity = "<span>x2</span>" if command.get("gm_fragment_double") else ""
+            cells.append(hte.Cell(
+                f'<div class="gm-facility-fragment" style="display:flex;align-items:center;justify-content:center">{icon}{quantity}</div>',
+                bold=True, color=self.settings.double_color.value,
+            ))
 
         return cells
     
     def to_tr(self, command_info):
-        if command_info['speed']['scenario_id'] != 5:
+        cells = self.get_cells(command_info)
+        if not cells:
             return ""
-
-        return super().to_tr(command_info)
+        return f"<tr{self.get_style()}>{''.join(cell.to_td() for cell in cells)}</tr>"
 
 
 class GrandLiveTotalTokensSettings(se.NewSettings):

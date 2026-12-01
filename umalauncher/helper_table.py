@@ -2,6 +2,7 @@ import copy
 import traceback
 
 from loguru import logger
+import grand_masters
 import mdb
 import util
 import constants
@@ -301,8 +302,16 @@ class HelperTable():
                 previous_turn = (last_data.get('chara_info') or {}).get('turn')
                 if current_turn == previous_turn:
                     data['race_condition_array'] = last_data['race_condition_array']
-            # Surely this won't cause any issues, right?
             if 'home_info' not in data and 'home_info' in last_data:
+                current = data.get('chara_info') or {}
+                previous = last_data.get('chara_info') or {}
+                # Wait for the new facility assignments before displaying
+                # Grandmasters partners under a different turn or trainee.
+                if modern and current.get('scenario_id') == 5 and any(
+                    current.get(key) != previous.get(key)
+                    for key in ('scenario_id', 'card_id', 'turn', 'start_time')
+                ):
+                    return None
                 data['home_info'] = last_data['home_info']
 
         if not 'home_info' in data:
@@ -352,7 +361,7 @@ class HelperTable():
         ]
 
         for key in data:
-            if key.endswith("_data_set") and 'command_info_array' in data[key]:
+            if key.endswith("_data_set") and isinstance(data[key], dict):
                 for command in get_commands(key):
                     if 'params_inc_dec_info_array' in command and command['params_inc_dec_info_array'] is not None:
                         # FIXME: make a proper fix for this. Maybe deepcopy the command if it's missing?
@@ -363,11 +372,11 @@ class HelperTable():
                         all_commands[command['command_id']]['params_inc_dec_info_array'] += command['params_inc_dec_info_array']
 
 
-        # Venus specific
-        if 'venus_data_set' in data and data['venus_data_set']['venus_chara_command_info_array'] is not None:
-            for spirit_data in data['venus_data_set']['venus_chara_command_info_array']:
-                if spirit_data['command_id'] in all_commands:
-                    all_commands[spirit_data['command_id']]['spirit_data'] = spirit_data
+        venus_data = data.get("venus_data_set")
+        if scenario_id != 5 or not isinstance(venus_data, dict):
+            venus_data = {}
+        gm_training_offers, gm_action_fragments = grand_masters.fragment_offers(venus_data)
+        active_wisdom = grand_masters.active_wisdom_ids(venus_data, turn)
 
 
         # Grand Live specific
@@ -427,9 +436,11 @@ class HelperTable():
 
         # Support Dict
         eval_dict = {}
-        for eval_data in data['chara_info']['evaluation_info_array']:
+        for eval_data in data['chara_info'].get('evaluation_info_array') or ():
             try:
-                eval_dict[eval_data['training_partner_id']] = TrainingPartner(eval_data['training_partner_id'], eval_data['evaluation'],data['chara_info'])
+                partner_id = eval_data.get('training_partner_id', eval_data.get('target_id'))
+                if type(partner_id) is int and partner_id > 0:
+                    eval_dict[partner_id] = TrainingPartner(partner_id, eval_data['evaluation'], data['chara_info'])
             except Exception as e:
                 logger.error(f"Error while creating TrainingPartner: {e}")
                 continue
@@ -444,6 +455,13 @@ class HelperTable():
                 chara_name_dict = mdb.get_chara_name_dict()
             except Exception as e:
                 logger.error(f"Could not load character names for modern helper: {e}")
+
+        gm_portraits = {}
+        if modern and scenario_id == 5:
+            gm_portraits = grand_masters.training_portraits(
+                venus_data, data['chara_info'],
+                mdb.get_single_mode_unique_chara_dict().get(5, {}), chara_name_dict,
+            )
 
         team_eval_dict = {}
         if 'team_data_set' in data:
@@ -543,18 +561,6 @@ class HelperTable():
                     command['training_partner_array'].append(partner_id)
 
 
-            # For bond, first check if blue venus effect is active.
-            spirit_id = 0
-            spirit_boost = 0
-            venus_blue_active = False
-            if 'venus_data_set' in data:
-                if 'spirit_data' in command:
-                    spirit_id = command['spirit_data']['spirit_id']
-                    spirit_boost = command['spirit_data']['is_boost']
-                if len(data['venus_data_set']['venus_spirit_active_effect_info_array']) > 0 and data['venus_data_set']['venus_spirit_active_effect_info_array'][0]['chara_id'] == 9041:
-                    venus_blue_active = True
-
-
             tip_gains_total = [0]
             tip_gains_useful = [0]
             bond_gains_total = [0]
@@ -566,11 +572,17 @@ class HelperTable():
             num_hints = len(command.get('tips_event_partner_array', []))
             if num_hints:
                 hint_partners += command.get('tips_event_partner_array')
-            for training_partner_id in command.get('training_partner_array', []):
+            for training_partner_id in command.get('training_partner_array') or ():
                 partner_count += 1
 
                 # Detect if training_partner is rainbowing
-                training_partner = eval_dict[training_partner_id]
+                training_partner = eval_dict.get(training_partner_id)
+                gm_portrait = gm_portraits.get(training_partner_id)
+                if training_partner is None:
+                    # A facility can report a goddess even without a bond entry.
+                    if gm_portrait:
+                        partner_views.append({**gm_portrait, "show_bond": False})
+                    continue
                 partner_is_rainbow = False
                 if training_partner_id <= 6:
                     # Partner is a support card
@@ -587,11 +599,12 @@ class HelperTable():
 
                     if support_card_type not in ("group", "friend") and training_partner.starting_bond >= 80 and command['command_id'] in constants.SUPPORT_TYPE_TO_COMMAND_IDS[support_card_type]:
                         partner_is_rainbow = True
-                    elif support_card_type == "group" and util.get_group_support_id_to_passion_zone_effect_id_dict()[support_id] in data['chara_info']['chara_effect_id_array']:
+                    elif support_card_type == "group" and (
+                        util.get_group_support_id_to_passion_zone_effect_id_dict().get(support_id)
+                        in (data['chara_info'].get('chara_effect_id_array') or ())
+                    ):
                         partner_is_rainbow = True
-                    elif support_card_type != 'friend' and 'venus_data_set' in data and \
-                            len(data['venus_data_set']['venus_spirit_active_effect_info_array']) > 0 and \
-                                data['venus_data_set']['venus_spirit_active_effect_info_array'][0]['chara_id'] == 9042:
+                    elif support_card_type != 'friend' and grand_masters.BYERLEY_TURK in active_wisdom:
                         partner_is_rainbow = True
 
                     if partner_is_rainbow:
@@ -628,19 +641,18 @@ class HelperTable():
                     and unique_skill_warning['director_bond']
                     < unique_skill_warning['director_bond_required']
                 )
-                # Modern always shows deck supports. NPCs are admitted only
-                # when they have useful scenario progress, or when the Director
-                # still needs bond for the upcoming unique-skill event.
                 if (
                     not partner_is_support
                     and not unity_display['show_npc']
                     and not show_director
+                    and not gm_portrait
                 ):
                     continue
 
-                partner_name = chara_name_dict.get(training_partner.chara_id)
-                if not partner_name:
-                    partner_name = f"Partner {training_partner_id}"
+                portrait = gm_portrait or {
+                    "name": chara_name_dict.get(training_partner.chara_id) or f"Partner {training_partner_id}",
+                    "img": training_partner.img,
+                }
 
                 is_hint_source = training_partner_id in command.get(
                     'tips_event_partner_array', []
@@ -671,14 +683,13 @@ class HelperTable():
                         unavailable_message = "Skill hint pools are unavailable for NPCs."
 
                     hint_details = {
-                        "title": partner_name,
+                        "title": portrait["name"],
                         "message": unavailable_message,
                         "skills": hint_skills,
                     }
 
                 partner_views.append({
-                    "name": partner_name,
-                    "img": training_partner.img,
+                    **portrait,
                     "bond": training_partner.starting_bond,
                     "show_bond": training_partner_id < 100 or (
                         training_partner_id == 102 and scenario_id not in (6,)
@@ -721,12 +732,12 @@ class HelperTable():
             total_bond = sum(bond_gains_total)
             useful_bond = sum(bond_gains_useful)
             
-            if not venus_blue_active:
-                total_bond += max(tip_gains_total)
-                useful_bond += max(tip_gains_useful)
-            else:
+            if grand_masters.GODOLPHIN_BARB in active_wisdom:
                 total_bond += sum(tip_gains_total)
                 useful_bond += sum(tip_gains_useful)
+            else:
+                total_bond += max(tip_gains_total)
+                useful_bond += max(tip_gains_useful)
 
             current_stats = data['chara_info'].get(constants.COMMAND_ID_TO_KEY[command['command_id']], 0)
 
@@ -869,6 +880,7 @@ class HelperTable():
                         has_ssr_casino_drive = True
                         break
 
+            spirit_id, spirit_boost = gm_training_offers.get(command['command_id'], (None, False))
             command_info[command['command_id']] = {
                 'scenario_id': scenario_id,
                 'current_stats': current_stats,
@@ -950,14 +962,6 @@ class HelperTable():
             
             scheduled_races.sort(key=lambda x: x['turn'])
 
-        # Grand Masters Fragments
-        gm_fragments = [0] * 8
-        if 'venus_data_set' in data:
-            fragments = data['venus_data_set']['spirit_info_array']
-            for fragment in fragments:
-                if fragment['spirit_num'] <= 8:
-                    gm_fragments[fragment['spirit_num'] - 1] = fragment['spirit_id']
-        
         # Grand Live Stats
         gl_stats = {}
         if 'live_data_set' in data:
@@ -1110,7 +1114,6 @@ class HelperTable():
             "unique_skill_warning": unique_skill_warning,
             "skillpt": skillpt,
             "scheduled_races": scheduled_races,
-            "gm_fragments": gm_fragments,
             "gl_stats": gl_stats,
             "hint_partners": hint_partners,
             "arc_aptitude_points": arc_aptitude_points,
@@ -1140,6 +1143,9 @@ class HelperTable():
             'coin_num': coin_num,
             'sale_value': sale_value
         }
+        if scenario_id == 5:
+            main_info.update(grand_masters.insight_tree(venus_data, chara_name_dict, active_wisdom))
+            main_info["gm_action_fragments"] = gm_action_fragments
         if modern:
             main_info.update({
                 "scenario_name": constants.SCENARIO_DICT.get(

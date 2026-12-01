@@ -3,7 +3,7 @@ SCENARIO_DICT = {
     2: "Unity Cup",
     3: "Grand Live",
     4: "Make a New Track",
-    5: "Grand Masters",
+    5: "Grandmasters",
     6: "Project L'Arc",
     7: "U.A.F. Ready GO!",
     8: "Great Food Festival",
