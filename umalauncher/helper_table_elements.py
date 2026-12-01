@@ -6,6 +6,7 @@ import traceback
 
 from loguru import logger
 import gui
+import grand_masters
 import util
 import constants
 import mdb
@@ -47,6 +48,15 @@ TRAINING_HELPER_ASSET_URL = "/training-helper/assets"
 LEGACY_CELL_STYLE = (
     "text-overflow: clip;white-space: nowrap;overflow: hidden;"
 )
+
+
+def render_gm_fragment(fragment_id, kind="fragment"):
+    label = html_lib.escape(grand_masters.fragment_label(fragment_id, kind), quote=True)
+    icon = util.get_gm_fragment_dict().get(fragment_id)
+    if icon:
+        return f'<img src="{icon}" alt="{label}" title="{label}" width="28" height="30">'
+    fallback = "?" if fragment_id else "–"
+    return f'<span role="img" aria-label="{label}" title="{label}">{fallback}</span>'
 
 
 def render_modern_hint_marker():
@@ -339,7 +349,6 @@ class Preset():
     initialized_rows: list[Row] = None
     row_types = None
 
-    gm_fragment_dict = util.get_gm_fragment_dict()
     gl_token_dict = util.get_gl_token_dict()
 
     def __init__(self, row_types):
@@ -960,7 +969,7 @@ class Preset():
         mant_panel = ""
         if self.settings.scenario_specific_enabled.value:
             context_panels.extend((
-                self.generate_gm_table(main_info),
+                self.generate_modern_gm_panel(main_info),
                 self.generate_arc(main_info),
                 self.generate_uaf(main_info),
                 self.generate_gff(main_info),
@@ -1014,18 +1023,107 @@ class Preset():
         )
 
     def generate_gm_table(self, main_info):
-        if main_info['scenario_id'] != 5:
+        fragments = main_info.get('gm_fragments')
+        if main_info['scenario_id'] != 5 or fragments is None:
             return ""
         
         header = "<tr><th colspan=\"8\">Fragments</th></tr>"
     
         frag_tds = []
-        for index, fragment_id in enumerate(main_info['gm_fragments']):
-            frag_tds.append(f"<td style=\"{'outline: 1px solid red; outline-offset: -1px;' if index in (0, 4) else ''}\"><img src=\"{self.gm_fragment_dict[fragment_id]}\" height=\"32\" width=\"30\" style=\"display:block; margin: auto; width: auto; height: 32px;\" /></td>")
+        for index, fragment_id in enumerate(fragments):
+            style = ' style="outline: 1px solid red; outline-offset: -1px;"' if index in (0, 4) else ''
+            frag_tds.append(f'<td{style}>{render_gm_fragment(fragment_id)}</td>')
         
         frag_tr = f"<tr>{''.join(frag_tds)}</tr>"
 
         return f"<table id=\"gm-fragments\"><thead>{header}</thead><tbody>{frag_tr}</tbody></table>"
+
+    def generate_modern_gm_panel(self, main_info):
+        if main_info.get("scenario_id") != 5:
+            return ""
+
+        board = ""
+        fragments = main_info.get("gm_fragments")
+        if fragments is not None:
+            occupied = sum(bool(fragment_id) for fragment_id in fragments)
+            slots = "".join(
+                f'<li>{render_gm_fragment(fragment_id)}</li>'
+                for fragment_id in fragments
+            )
+            board = (
+                '<div class="modern-gm-board-header"><strong>Insight Fragments</strong>'
+                f'<span>{occupied}/8</span></div>'
+                f'<ol class="modern-gm-fragments" aria-label="Fragment slots">{slots}</ol>'
+            )
+
+        action_items = []
+        for offer in main_info.get("gm_action_fragments") or ():
+            action = html_lib.escape(offer["action"])
+            icon = render_gm_fragment(offer["fragment_id"])
+            quantity = '<strong>×2</strong>' if offer["double"] else ""
+            action_items.append(f'<li><span>{action}</span>{icon}{quantity}</li>')
+        actions = (
+            '<ul class="modern-gm-actions" aria-label="Action fragment rewards">'
+            f'{"".join(action_items)}</ul>'
+            if action_items else ""
+        )
+
+        details = []
+        crystals = main_info.get("gm_crystals") or ()
+        crystal_tiers = []
+        for tier, crystal_slots in enumerate((crystals[:4], crystals[4:]), start=1):
+            if not any(crystal_slots):
+                continue
+            slots = "".join(
+                f'<li>{render_gm_fragment(crystal_id, kind="crystal")}</li>'
+                for crystal_id in crystal_slots
+            )
+            crystal_tiers.append(
+                f'<ol aria-label="Crystal tier {tier}" title="Crystal tier {tier}">{slots}</ol>'
+            )
+        if crystal_tiers:
+            details.append(
+                '<div class="modern-gm-crystals"><strong>Insight Crystals</strong>'
+                f'{"".join(crystal_tiers)}</div>'
+            )
+
+        wisdom_ready = main_info.get("gm_wisdom_ready")
+        if wisdom_ready:
+            details.append(
+                '<div class="modern-gm-ready"><strong>Wisdom ready</strong>'
+                f'<span>{html_lib.escape(wisdom_ready)}</span></div>'
+            )
+
+        goddess_items = []
+        for goddess in main_info.get("gm_goddesses") or ():
+            name = html_lib.escape(goddess["name"])
+            level = goddess["level"]
+            level_html = f'<span>Insight Lv. {level}</span>' if level is not None else ""
+            active_html = (
+                '<strong class="modern-gm-active">Wisdom active</strong>'
+                if goddess["active"] else ""
+            )
+            goddess_items.append(
+                f'<li><strong>{name}</strong>{level_html}{active_html}</li>'
+            )
+
+        if goddess_items:
+            details.append(
+                '<ul class="modern-gm-goddesses" aria-label="Goddess wisdom and insight">'
+                f'{"".join(goddess_items)}</ul>'
+            )
+
+        if not board and not actions and not details:
+            return ""
+        disclosure = (
+            '<details class="modern-gm-details"><summary>Insight Tree details</summary>'
+            f'<div class="modern-gm-detail-content">{"".join(details)}</div></details>'
+            if details else ""
+        )
+        return (
+            '<section class="modern-gm-panel" aria-label="Insight Tree">'
+            f'{board}{actions}{disclosure}</section>'
+        )
 
     def generate_gl_table(self, main_info):
         if main_info['scenario_id'] != 3:

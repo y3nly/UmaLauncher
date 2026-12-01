@@ -2167,9 +2167,26 @@ class CarrotJuicer:
             )
 
             if 'chara_info' not in data and self.last_helper_data:
+                helper_updates = {}
                 if 'reserved_race_array' in data:
-                    self.last_helper_data['reserved_race_array'] = data['reserved_race_array']
-                    data = self.last_helper_data
+                    helper_updates['reserved_race_array'] = data['reserved_race_array']
+                venus = data.get('venus_data_set')
+                if (isinstance(venus, dict) and self.training_tracker
+                        and (self.last_helper_data.get('chara_info') or {}).get('scenario_id') == 5
+                        and any(isinstance(venus.get(key), list) for key in (
+                            'spirit_info_array', 'venus_chara_info_array',
+                            'venus_chara_command_info_array', 'venus_spirit_active_effect_info_array',
+                            'command_info_array', 'evaluation_info_array',
+                        ))):
+                    # This packet has no turn number. Replace the scenario snapshot
+                    # so old offers or active Wisdom cannot bleed into the new one.
+                    helper_updates['venus_data_set'] = venus
+                    home = data.get('home_info')
+                    if isinstance(home, dict) and isinstance(home.get('command_info_array'), list):
+                        helper_updates['home_info'] = home
+                if helper_updates:
+                    data = dict(self.last_helper_data)
+                    data.update(helper_updates)
                     self.update_helper_table(data)
 
             self.last_data = data
