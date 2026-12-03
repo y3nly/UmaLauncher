@@ -1554,7 +1554,6 @@ class CarrotJuicer:
                     document.head.appendChild(focusStyle);
                     state.focusStyle = focusStyle;
                     window.scrollTo(0, 0);
-                    setTimeout(() => state.greyOwned?.(), 0);
                     return outcome;
                 };
                 state.extract = () => {
@@ -1576,9 +1575,17 @@ class CarrotJuicer:
 
                     const clean = value => String(value || "")
                         .replace(/\\s+/g, " ").trim();
-                    const owned = node => Array.from(
-                        node?.querySelectorAll?.('span[class^="utils_linkcolor"]') || []
-                    ).some(element => ownedStatuses.includes(clean(element.textContent)));
+                    const owned = node => {
+                        const grant = clean(node?.textContent).match(
+                            /^(?:\\([^()]*\\)\\s*)?(?:gets?|gains?|becomes?)\\s+(.+?)(?:\\s+status)?[.!]?$/i
+                        );
+                        return !!grant && Array.from(
+                            node?.querySelectorAll?.('span[class^="utils_linkcolor"]') || []
+                        ).some(element => {
+                            const name = clean(element.textContent);
+                            return name === grant[1] && ownedStatuses.includes(name);
+                        });
+                    };
                     const highlights = node => Array.from(
                         node?.querySelectorAll?.('a, span[class^="utils_linkcolor"]') || []
                     ).map(element => clean(element.textContent)).filter(Boolean);
@@ -1681,21 +1688,9 @@ class CarrotJuicer:
                     delete state.ensureOpen;
                     delete state.openAnchor;
                     delete state.navigate;
-                    delete state.greyOwned;
                     delete state.clear;
                 };
                 state.openAnchor(anchor, state.chainIndex);
-                state.greyOwned = () => {
-                    document.querySelectorAll(
-                        'div[data-tippy-root] span[class^="utils_linkcolor"]'
-                    ).forEach(element => {
-                        if (ownedStatuses.includes(element.textContent.trim())) {
-                            element.style.color = "gray";
-                        }
-                    });
-                };
-                state.greyOwned();
-                setTimeout(() => state.greyOwned?.(), 100);
                 return state.chainInfo();
                 """,
                 event_element,

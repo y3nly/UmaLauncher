@@ -31,6 +31,31 @@ class EventRewardTests(unittest.TestCase):
         self.assertIsNone(formatter.format_event({}, {"event_contents_info": {
             "choice_array": [{"gain_select_id_index": None}]}}))
 
+    def test_grandmasters_fragment_rewards_and_owned_status_grants(self):
+        formatter = RewardFormatter(SimpleNamespace(status_name_dict={102: "Pure Passion"}))
+        formatter.support_name_dict = {30137: "Progenitors and Guides"}
+        context = {"event_contents_info": {"choice_array": [
+            {"gain_select_id_index": index} for index in (1, 2, 3)
+        ]}}
+        data = {"choice_reward_array": [
+            {"select_index": index, "gain_param_array": [
+                {"display_id": 24, "effect_value_0": goddess},
+                {"display_id": 4, "effect_value_0": 30137, "effect_value_1": 5},
+                {"display_id": 9, "effect_value_0": 102},
+                {"display_id": 10, "effect_value_0": 102},
+            ]}
+            for index, goddess in enumerate((9040, 9041, 9042), start=1)
+        ]}
+        result = formatter.format_event(data, context, owned_statuses={102})
+        for outcome, color in zip(result["outcomes"], ("red", "blue", "yellow"), strict=True):
+            fragment, bond, status, cure = outcome["lines"]
+            self.assertEqual(fragment["text"], f"Gain a random {color} fragment")
+            self.assertEqual(bond["text"], "Friendship with Progenitors and Guides +5")
+            self.assertTrue(status["owned"])
+            self.assertFalse(cure.get("owned", False))
+        data["choice_reward_array"][0]["gain_param_array"][0]["effect_value_0"] = 9999
+        self.assertIsNone(formatter.format_event(data, context)["outcomes"][0])
+
     def test_stale_or_closed_generation_never_updates(self):
         owner = SimpleNamespace(browser=Mock(), HELPER_UI_MODERN=1, get_helper_ui_mode=lambda: 1)
         extension = RuntimeExtensions(owner)

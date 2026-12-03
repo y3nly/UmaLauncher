@@ -30,6 +30,13 @@ const single = extract(current('No choice', '<div><div><div>Power +5</div></div>
 assert.equal(single.outcomes.length, 1);
 assert.equal(single.outcomes[0].label, '');
 assert.equal(single.outcomes[0].lines[0].text, 'Power +5');
+const status = '<span class="utils_linkcolor_x">Slow Metabolism</span>';
+const statusEvent = extract(current('Statuses', '<div><div>'
+    + '<div>(random) Get ' + status + ' status</div>'
+    + '<div>Cure ' + status + '</div>'
+    + '<div>Skill points +10 (Prevented by ' + status + ')</div>'
+    + '</div></div>'));
+assert.deepEqual(Array.from(statusEvent.outcomes[0].lines, line => line.owned), [true, false, false]);
 assert.equal(extract('<section><h3>Loading</h3></section>'), null);
 
 // The source filters are enabled, but race-result controls inside cards stay intact.

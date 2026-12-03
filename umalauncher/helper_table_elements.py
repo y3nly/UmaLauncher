@@ -50,13 +50,15 @@ LEGACY_CELL_STYLE = (
 )
 
 
-def render_gm_fragment(fragment_id, kind="fragment"):
-    label = html_lib.escape(grand_masters.fragment_label(fragment_id, kind), quote=True)
+def render_gm_fragment(fragment_id, kind="fragment", tooltip_prefix=""):
+    name = grand_masters.fragment_label(fragment_id, kind)
+    label = html_lib.escape(name, quote=True)
+    tooltip = html_lib.escape(tooltip_prefix + name, quote=True)
     icon = util.get_gm_fragment_dict().get(fragment_id)
     if icon:
-        return f'<img src="{icon}" alt="{label}" title="{label}" width="28" height="30">'
+        return f'<img src="{icon}" alt="{label}" title="{tooltip}" width="28" height="30">'
     fallback = "?" if fragment_id else "–"
-    return f'<span role="img" aria-label="{label}" title="{label}">{fallback}</span>'
+    return f'<span role="img" aria-label="{label}" title="{tooltip}">{fallback}</span>'
 
 
 def render_modern_hint_marker():
@@ -1045,23 +1047,26 @@ class Preset():
         board = ""
         fragments = main_info.get("gm_fragments")
         if fragments is not None:
-            occupied = sum(bool(fragment_id) for fragment_id in fragments)
             slots = "".join(
-                f'<li>{render_gm_fragment(fragment_id)}</li>'
+                ('<li>' if fragment_id else '<li class="modern-gm-empty">')
+                + render_gm_fragment(fragment_id) + '</li>'
                 for fragment_id in fragments
             )
             board = (
-                '<div class="modern-gm-board-header"><strong>Insight Fragments</strong>'
-                f'<span>{occupied}/8</span></div>'
+                '<strong>Insight Fragments</strong>'
                 f'<ol class="modern-gm-fragments" aria-label="Fragment slots">{slots}</ol>'
             )
 
         action_items = []
         for offer in main_info.get("gm_action_fragments") or ():
             action = html_lib.escape(offer["action"])
-            icon = render_gm_fragment(offer["fragment_id"])
+            label = '<abbr title="Recreation">Rec</abbr>' if action == "Recreation" else action
+            icon = render_gm_fragment(offer["fragment_id"], tooltip_prefix=f'{offer["action"]} · ')
             quantity = '<strong>×2</strong>' if offer["double"] else ""
-            action_items.append(f'<li><span>{action}</span>{icon}{quantity}</li>')
+            action_items.append(
+                f'<li data-action="{action}" title="{action}">'
+                f'<span class="modern-gm-action-label">{label}</span><span>{icon}{quantity}</span></li>'
+            )
         actions = (
             '<ul class="modern-gm-actions" aria-label="Action fragment rewards">'
             f'{"".join(action_items)}</ul>'
@@ -1091,7 +1096,8 @@ class Preset():
         if wisdom_ready:
             details.append(
                 '<div class="modern-gm-ready"><strong>Wisdom ready</strong>'
-                f'<span>{html_lib.escape(wisdom_ready)}</span></div>'
+                f'<span class="modern-gm-goddess-name" data-color="{wisdom_ready["color"]}">'
+                f'{html_lib.escape(wisdom_ready["name"])}</span></div>'
             )
 
         goddess_items = []
@@ -1104,7 +1110,8 @@ class Preset():
                 if goddess["active"] else ""
             )
             goddess_items.append(
-                f'<li><strong>{name}</strong>{level_html}{active_html}</li>'
+                f'<li><strong class="modern-gm-goddess-name" data-color="{goddess["color"]}">'
+                f'{name}</strong>{level_html}{active_html}</li>'
             )
 
         if goddess_items:
@@ -1113,16 +1120,17 @@ class Preset():
                 f'{"".join(goddess_items)}</ul>'
             )
 
-        if not board and not actions and not details:
-            return ""
         disclosure = (
-            '<details class="modern-gm-details"><summary>Insight Tree details</summary>'
+            '<details class="modern-gm-details"><summary>Insight Tree</summary>'
             f'<div class="modern-gm-detail-content">{"".join(details)}</div></details>'
             if details else ""
         )
+        tree = f'<div class="modern-gm-tree-row">{disclosure}{actions}</div>' if disclosure or actions else ""
+        if not board and not tree:
+            return ""
         return (
             '<section class="modern-gm-panel" aria-label="Insight Tree">'
-            f'{board}{actions}{disclosure}</section>'
+            f'{board}{tree}</section>'
         )
 
     def generate_gl_table(self, main_info):

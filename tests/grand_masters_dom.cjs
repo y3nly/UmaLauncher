@@ -19,8 +19,12 @@ function render(turn) {
 function assertVisibleActionRewards(panel) {
   const actions = panel.querySelector('.modern-gm-actions');
   assert.ok(actions);
+  assert.ok(panel.querySelector('.modern-gm-tree-row').contains(actions));
+  const details = panel.querySelector('.modern-gm-details');
+  if (details) assert.equal(actions.previousElementSibling, details);
   assert.equal(actions.closest('details, [hidden]'), null);
-  assert.deepEqual(Array.from(actions.children, item => item.textContent), ['Rest', 'Recreation', 'Race×2']);
+  assert.deepEqual(Array.from(actions.children, item => item.dataset.action), ['Rest', 'Recreation', 'Race']);
+  assert.equal(actions.lastElementChild.querySelector('strong').textContent, '×2');
   assert.equal(actions.lastElementChild.querySelector('img').alt, 'Yellow Skill Pts fragment');
 }
 
@@ -28,20 +32,25 @@ try {
   const panel = render(turns.initial);
   let details = panel.querySelector('details.modern-gm-details');
   const summary = details.querySelector('summary');
-  assert.equal(details.open, false);
+  assert.equal(details.open, true);
   const board = panel.querySelector('.modern-gm-fragments');
   assert.equal(board.children.length, 8);
+  assert.equal(board.querySelectorAll('.modern-gm-empty').length, 5);
   assert.ok(!details.contains(board) || summary.contains(board));
-  const count = Array.from(panel.querySelectorAll('span')).find(item => item.textContent === '3/8');
-  assert.ok(count && (!details.contains(count) || summary.contains(count)));
+  assert.equal(board.previousElementSibling.textContent, 'Insight Fragments');
+  assert.equal(board.nextElementSibling.className, 'modern-gm-tree-row');
   assertVisibleActionRewards(panel);
   for (const selector of ['.modern-gm-crystals', '.modern-gm-goddesses']) {
     const section = details.querySelector(selector);
     assert.ok(section && !summary.contains(section), selector);
   }
 
-  summary.click();
-  assert.equal(details.open, true);
+  const goddessNames = details.querySelectorAll('.modern-gm-goddesses .modern-gm-goddess-name');
+  assert.deepEqual(Array.from(goddessNames, name => [name.textContent, name.dataset.color]), [
+    ['Byerley Turk', 'yellow'],
+    ['Darley Arabian', 'red'],
+    ['Godolphin Barb', 'blue'],
+  ]);
   const next = render(turns.next);
   details = next.querySelector('details.modern-gm-details');
   assert.equal(details.open, true);
@@ -55,6 +64,7 @@ try {
   assert.equal(fragmentsAndActions.querySelector('.modern-gm-fragments').children.length, 8);
   assertVisibleActionRewards(fragmentsAndActions);
   assert.equal(fragmentsAndActions.querySelector('details'), null);
+  assert.equal(render(turns.initial).querySelector('details').open, false);
 } finally {
   window.close();
 }

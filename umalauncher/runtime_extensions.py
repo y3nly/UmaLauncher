@@ -14,6 +14,8 @@ class RuntimeExtensions:
                 with mdb.Connection() as (_, cursor):
                     cursor.execute('SELECT "index", text FROM text_data WHERE category = 47')
                     self.reward_formatter.skill_name_dict = dict(cursor.fetchall())
+                    cursor.execute('SELECT "index", text FROM text_data WHERE category = 77')
+                    self.reward_formatter.support_name_dict = dict(cursor.fetchall())
             except Exception:
                 # Missing name data must not prevent the catalog fallback.
                 pass
@@ -43,7 +45,11 @@ class RuntimeExtensions:
             return
         if self.owner.get_helper_ui_mode() != self.owner.HELPER_UI_MODERN:
             return
-        event = self.reward_formatter.format_event(data, self.event_context)
+        last_helper_data = getattr(self.owner, "last_helper_data", None) or {}
+        chara = data.get("chara_info") or last_helper_data.get("chara_info") or {}
+        event = self.reward_formatter.format_event(
+            data, self.event_context, chara.get("chara_effect_id_array") or ()
+        )
         browser = getattr(self.owner, "browser", None)
         if event and browser and browser.alive():
             browser.execute_script("return window.UL_SET_GAME_REWARDS(arguments[0], arguments[1]);", event, generation)
