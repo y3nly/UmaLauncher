@@ -119,6 +119,26 @@ class GrandmastersHelperTests(unittest.TestCase):
         self.assertRegex(speed_cell, '[x×]2')
         self.assertNotIn('id="gm-fragments"', html)
 
+    def test_facility_fragment_offers_do_not_widen_modern_table(self):
+        self.preset.initialized_rows = [RowTypes.GM_FRAGMENTS.value()]
+        before = grandmasters_turn()
+        before["chara_info"]["turn"] = 2
+        before["home_info"]["command_info_array"].extend(
+            {"command_id": command_id} for command_id in (102, 103, 106)
+        )
+        after = copy.deepcopy(before)
+        after["chara_info"]["turn"] = 3
+        key = "venus_chara_command_info_array"
+        before["venus_data_set"][key] = [
+            offer for offer in before["venus_data_set"][key] if offer["command_type"] != 1
+        ]
+        before_html = self.render(before)
+        after_html = self.render(after, before)
+        self.assertNotIn('>Fragments</div>', before_html)
+        self.assertIn('>Fragments</div>', after_html)
+        for html in (before_html, after_html):
+            self.assertIn('--mth-column-count:5;--mth-facility-column:44px;--mth-grid-width:298px', html)
+
     def test_completed_tree_announces_ready_wisdom(self):
         packet = grandmasters_turn()
         venus = packet["venus_data_set"]
@@ -130,11 +150,11 @@ class GrandmastersHelperTests(unittest.TestCase):
         ]
         venus["venus_spirit_active_effect_info_array"] = []
         html = self.render(packet)
-        self.assertIn('8/8', html)
+        self.assertNotIn('class="modern-gm-empty"', html)
         self.assertIn('aria-label="Crystal tier 2"', html)
         details = re.search(r'<details\b[^>]*>(.*?)</details>', html)
         self.assertIsNotNone(details)
-        self.assertRegex(details[1], r'Wisdom ready</strong>\s*<span>Godolphin Barb')
+        self.assertRegex(details[1], r'Wisdom ready</strong>\s*<span[^>]*data-color="blue">Godolphin Barb')
         self.assertNotIn("Wisdom active", html)
 
     def test_fragment_panel_disclosure_survives_turn_updates(self):
@@ -144,6 +164,7 @@ class GrandmastersHelperTests(unittest.TestCase):
 
         turn = grandmasters_turn()
         venus = turn["venus_data_set"]
+        venus["venus_chara_info_array"].append({"chara_id": 9041, "venus_level": 2})
         venus["venus_chara_command_info_array"].append(
             {"command_type": 4, "command_id": 0, "spirit_id": 22, "is_boost": 1}
         )
@@ -199,7 +220,7 @@ class GrandmastersHelperTests(unittest.TestCase):
         venus["spirit_info_array"] = []
         html = self.render(packet, previous)
         self.assertIn('aria-label="Insight Tree"', html)
-        self.assertIn('0/8', html)
+        self.assertEqual(html.count('class="modern-gm-empty"'), 8)
         self.assertNotIn('Wisdom ready', html)
         self.assertNotIn('Wisdom active', html)
         self.assertNotIn('Rainbow training available', html)

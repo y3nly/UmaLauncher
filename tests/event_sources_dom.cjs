@@ -40,5 +40,27 @@ assert.match(branches[0].textContent, /Energy \+20/);
 assert.doesNotMatch(branches[0].textContent, /Energy -10/);
 assert.equal(branches[1].querySelector('.game-reward-heading').textContent, 'Branch 2');
 assert.match(branches[1].textContent, /Energy -10/);
+
+const fragments = {outcomes: ['red', 'blue', 'yellow'].map((color, i) => ({
+  label: ['Top', 'Mid', 'Bot'][i],
+  lines: [{text: 'Skill points +4'}, {text: 'Gain a ' + color + ' fragment'},
+    {text: '(random) Get Pure Passion: Progenitors and Guides status', owned: true}]
+}))};
+w.UL_CLOSE_EVENT_DRAWER(2);
+w.UL_OPEN_EVENT_DRAWER({generation: 3, gametoraEvent: fragments});
+assert.equal(w.document.querySelectorAll('.gametora-outcome').length, 3);
+assert.doesNotMatch(text(), /Pure Passion/);
+const fragmentIcons = () => Array.from(w.document.querySelectorAll('.event-fragment-icon'),
+  img => img.getAttribute('src'));
+const expectedSprites = [9040, 9041, 9042].map(id =>
+  '/training-helper/assets/utx_ico_fragment_unknown_' + id + '.png');
+assert.deepEqual(fragmentIcons(), expectedSprites);
+w.UL_SET_GAME_REWARDS({outcomes: fragments.outcomes.map(outcome => ({
+  label: 'In-game rewards',
+  lines: outcome.lines.map(line => ({...line, text: line.text.replace('Gain a ', 'Gain a random ')}))
+}))}, 3);
+assert.deepEqual(fragmentIcons(), expectedSprites);
+assert.match(text(), /Choice 2\/3 · Mid/);
+assert.doesNotMatch(text(), /Pure Passion/);
 dom.window.close();
 console.log('Event source precedence passed');

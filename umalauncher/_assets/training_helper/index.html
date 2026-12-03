@@ -302,7 +302,7 @@
       height: auto;
       min-height: 100%;
       overflow: visible;
-      padding: 8px 5px;
+      padding: 5px;
     }
 
     #event-fallback h2 {
@@ -338,21 +338,23 @@
 
     .gametora-outcomes {
       display: grid;
-      gap: 5px;
+      gap: 4px;
     }
 
     .gametora-outcome {
-      padding: 6px;
+      min-width: 0;
+      padding: 4px 6px;
       border: 1px solid var(--border);
       border-radius: 6px;
       background: rgba(32, 36, 48, 0.94);
       background: color-mix(in srgb, var(--helper-panel) 94%, transparent);
       font-size: 13px;
-      line-height: 1.4;
+      line-height: 1.2;
+      overflow-wrap: anywhere;
     }
 
     .gametora-choice-label {
-      margin-bottom: 4px;
+      margin-bottom: 2px;
       color: var(--muted);
       font-size: 11px;
       font-weight: 700;
@@ -382,16 +384,12 @@
       font-weight: 700;
       margin-bottom: 4px;
     }
-    .gametora-reward-line + .gametora-reward-line {
-      margin-top: 2px;
-    }
-
-    .gametora-reward-line.is-owned,
-    .gametora-reward-line.is-owned .semantic-value,
-    .gametora-reward-line.is-owned .semantic-gain,
-    .gametora-reward-line.is-owned .semantic-skill,
-    .gametora-reward-line.is-owned .semantic-status {
-      color: #7d8594;
+    .gametora-reward-line .event-fragment-icon {
+      width: 1em;
+      height: 1em;
+      margin-inline-end: 2px;
+      vertical-align: -0.16em;
+      object-fit: contain;
     }
 
     .gametora-reward-line.is-chain-end {
@@ -545,6 +543,7 @@
     }
     .modern-gm-details > summary {
       padding: 2px 0;
+      line-height: 14px;
       color: var(--mth-muted);
       cursor: pointer;
     }
@@ -557,12 +556,19 @@
     .modern-gm-panel:not(:first-child) {
       margin-top: 5px;
     }
-    .modern-gm-board-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
+    .modern-gm-panel {
+      container-type: inline-size;
+      min-width: 0;
     }
-    .modern-gm-board-header span, .modern-gm-goddesses span {
+    .modern-gm-tree-row {
+      --gm-actions-width: 160px;
+      position: relative;
+      min-height: 18px;
+    }
+    .modern-gm-tree-row:has(.modern-gm-actions) summary {
+      width: calc(100% - var(--gm-actions-width) - 4px);
+    }
+    .modern-gm-goddesses span {
       color: var(--mth-muted);
       font-variant-numeric: tabular-nums;
     }
@@ -613,7 +619,7 @@
       width: 22px;
       height: 24px;
     }
-    .modern-gm-crystals img, .modern-gm-actions img {
+    .modern-gm-crystals img {
       display: block;
       width: 22px;
       height: 24px;
@@ -622,7 +628,7 @@
     .modern-gm-ready strong {
       color: var(--mth-text);
     }
-    .modern-gm-goddesses, .modern-gm-actions {
+    .modern-gm-goddesses {
       grid-template-columns: repeat(auto-fit, minmax(min(80px, 100%), 1fr));
     }
     .modern-gm-goddesses li {
@@ -635,21 +641,74 @@
     .modern-gm-goddesses li + li {
       border-inline-start: 1px solid var(--mth-grid-line);
     }
+    .modern-gm-goddess-name[data-color="yellow"] {
+      color: color-mix(in srgb, #c99113 65%, var(--mth-text));
+    }
+    .modern-gm-goddess-name[data-color="red"] {
+      color: color-mix(in srgb, #e34854 65%, var(--mth-text));
+    }
+    .modern-gm-goddess-name[data-color="blue"] {
+      color: color-mix(in srgb, #327fdf 65%, var(--mth-text));
+    }
     .modern-gm-active {
       color: var(--accent);
     }
+    .modern-gm-actions {
+      position: absolute;
+      inset-block-start: 0;
+      inset-inline-end: 0;
+      width: var(--gm-actions-width);
+      height: 18px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, .93fr) minmax(0, 1.07fr);
+      gap: 4px;
+    }
+    .modern-gm-actions [data-action="Rest"] { grid-column: 1; }
+    .modern-gm-actions [data-action="Recreation"] { grid-column: 2; }
+    .modern-gm-actions [data-action="Race"] { grid-column: 3; }
     .modern-gm-actions li {
       display: flex;
-      flex-wrap: wrap;
-      gap: 1px;
       align-items: center;
-      justify-content: center;
-      padding-top: 2px;
-      border-top: 1px solid var(--mth-grid-line);
+      gap: 1px;
       font-size: 10px;
+      line-height: 12px;
+    }
+    .modern-gm-actions li > span:last-child {
+      display: inline-flex;
+      align-items: center;
+    }
+    .modern-gm-actions img {
+      display: block;
+      width: 17px;
+      height: 18px;
+      object-fit: contain;
     }
     .modern-gm-actions strong {
       color: var(--accent);
+      font-size: 9px;
+    }
+    .modern-gm-actions abbr { text-decoration: none; }
+    @container (max-width: 239px) {
+      .modern-gm-tree-row { --gm-actions-width: 98px; }
+      .modern-gm-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .modern-gm-action-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+    }
+    @container (max-width: 165px) {
+      .modern-gm-tree-row { --gm-actions-width: 58px; }
+      .modern-gm-tree-row:has(.modern-gm-actions) summary {
+        width: calc(100% - var(--gm-actions-width) - 1px);
+        font-size: 9px;
+      }
+      .modern-gm-actions {
+        gap: 1px;
+      }
+      .modern-gm-actions img { width: 9px; }
+      .modern-gm-actions strong { font-size: 7px; }
     }
   </style>
 </head>
@@ -748,7 +807,7 @@
 
       const state = {
         configured: false,
-        gmDetailsOpen: false,
+        gmDetailsOpen: true,
         drawerExpanded: false,
         eventActive: false,
         eventSourceAvailable: false,
@@ -1172,6 +1231,24 @@
 
       window.UL_APPEND_REWARD_TEXT = appendSemanticText;
 
+      function appendEventRewardText(parent, line) {
+        const text = safeText(line.text);
+        const fragment = /\b(?:gains?|gets?) (?:a )?(?:random )?(red|blue|yellow)(?= (?:insight )?fragment\b)/i.exec(text);
+        if (!fragment) {
+          appendSemanticText(parent, text, line.tone || "neutral", line.highlights);
+          return;
+        }
+        const colorOffset = fragment.index + fragment[0].length - fragment[1].length;
+        const sprite = {red: 9040, blue: 9041, yellow: 9042}[fragment[1].toLowerCase()];
+        appendSemanticText(parent, text.slice(0, colorOffset), line.tone || "neutral", line.highlights);
+        const icon = document.createElement("img");
+        icon.className = "event-fragment-icon";
+        icon.src = "/training-helper/assets/utx_ico_fragment_unknown_" + sprite + ".png";
+        icon.alt = "";
+        parent.appendChild(icon);
+        appendSemanticText(parent, text.slice(colorOffset), line.tone || "neutral", line.highlights);
+      }
+
       function isSupportChainEndText(value) {
         return /^end this support card['’]s chain event[.!]?$/i.test(
           safeText(value).trim()
@@ -1196,6 +1273,7 @@
           let rewardGroup = rewardLines;
           outcome.lines.forEach(line => {
             const lineData = line && typeof line === "object" ? line : {text: line};
+            if (lineData.owned) return;
             if (Number.isInteger(lineData.outcomeNumber) && lineData.outcomeNumber > 0) {
               rewardGroup = document.createElement("div");
               rewardGroup.className = "game-reward-outcome";
@@ -1205,13 +1283,17 @@
               return;
             }
             const rewardLine = document.createElement("div");
-            rewardLine.className = `gametora-reward-line${lineData.owned ? " is-owned" : ""}`;
+            rewardLine.className = "gametora-reward-line";
             if (isSupportChainEndText(lineData.text)) {
               rewardLine.classList.add("is-chain-end");
             }
-            appendSemanticText(rewardLine, lineData.text, lineData.tone || "neutral", lineData.highlights);
+            appendEventRewardText(rewardLine, lineData);
             rewardGroup.appendChild(rewardLine);
           });
+          if (!rewardLines.querySelector(".gametora-reward-line")) {
+            rewardLines.replaceChildren();
+            appendTextElement(rewardLines, "div", "gametora-reward-line", "No applicable rewards");
+          }
           card.appendChild(rewardLines);
           list.appendChild(card);
         });
@@ -1226,7 +1308,9 @@
           const catalog = payload.gametoraEvent?.outcomes || [];
           const game = state.gameRewards.outcomes || [];
           const outcomes = Array.from({length: Math.max(catalog.length, game.length)},
-            (_, index) => game[index] || catalog[index]);
+            (_, index) => game[index]
+              ? {...game[index], label: catalog[index]?.label || game[index].label}
+              : catalog[index]);
           appendGametoraEvent(fallback, {outcomes});
           return;
         }
@@ -1334,6 +1418,7 @@
       function syncEventChain(chain, fallbackTitle = "Event") {
         state.eventChain = normalizeEventChain(chain, fallbackTitle);
         drawerTitle.textContent = state.eventChain.title;
+        drawerTitle.title = state.eventChain.title;
         const hasChain = state.eventChain.total > 1;
         chainPreviousButton.hidden = !hasChain;
         chainNextButton.hidden = !hasChain;

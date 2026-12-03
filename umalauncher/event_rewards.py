@@ -1,6 +1,7 @@
 """Format all possible game-provided rewards; never select a random branch."""
 import re
 import constants
+from grand_masters import GODDESS_COLORS
 
 PARAMETER_NAMES = {
     1: "Speed",
@@ -73,6 +74,7 @@ EVENT_CHOICE_REWARD_META = {
     21: "Stat gains based on race grade",
     22: "Stat gains based on race grade and result",
     23: ("{0} +{1}", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_SCENARIO_LIVE_PERFORMANCE, EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_NONE)),
+    24: ("Gain a random {0} fragment", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_SCENARIO_VENUS_SPIRIT, EFFECT_VALUE_TYPE_NONE, EFFECT_VALUE_TYPE_NONE)),
     27: ("Friendship with {1} lowest-friendship Support Card(s) +{2} (Excludes {0})", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_CHARACTER, EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_VALUE)),
     28: ("Friendship with {0} lowest-friendship Support Card(s) +{1}", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_NONE)),
     29: ("Friendship with lowest-friendship Support Card +{1} (Excludes {0})", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_CHARACTER, EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_NONE)),
@@ -94,8 +96,9 @@ class RewardFormatter:
         self.status_name_dict = getattr(owner, "status_name_dict", {})
         self.skill_name_dict = getattr(owner, "skill_name_dict", {})
         self.character_name_dict = getattr(owner, "character_name_dict", {})
+        self.support_name_dict = {}
 
-    def format_event(self, data, context):
+    def format_event(self, data, context, owned_statuses=()):
         choices = (context.get("event_contents_info") or {}).get("choice_array") or []
         if isinstance(choices, dict):
             choices = [choices]
@@ -119,7 +122,7 @@ class RewardFormatter:
             for number, variant in enumerate(variants, 1):
                 if len(variants) > 1:
                     lines.append({"text": f"Branch {number}", "outcomeNumber": number})
-                parts = [self._format_reward_part(effect) for effect in variant["gain_param_array"]
+                parts = [self._format_reward_part(effect, owned_statuses) for effect in variant["gain_param_array"]
                          if isinstance(effect, dict)]
                 # Unknown effect codes must not replace a useful catalog description.
                 if any(part["kind"] == "unknown" for part in parts):
@@ -130,21 +133,21 @@ class RewardFormatter:
                 outcomes[choice_id - 1] = {"label": "In-game possible rewards" if len(variants) > 1 else "In-game rewards", "lines": lines}
         return {"outcomes": outcomes} if any(outcomes) else None
 
-    def _format_reward_part(self, effect):
+    def _format_reward_part(self, effect, owned_statuses):
         display_id = _safe_int(effect.get("display_id"))
         effect_value_0 = _safe_int(effect.get("effect_value_0"), default=0)
         effect_value_1 = _safe_int(effect.get("effect_value_1"), default=0)
         effect_value_2 = _safe_int(effect.get("effect_value_2"), default=0)
 
         metadata = EVENT_CHOICE_REWARD_META.get(display_id)
-        if metadata is not None:
+        if metadata is not None and (display_id != 24 or effect_value_0 in GODDESS_COLORS):
             values = (effect_value_0, effect_value_1, effect_value_2)
             tone = "neutral"
             if display_id in (6, 31, 32):
                 tone = "hint"
             elif display_id in (
                 1, 3, 4, 5, 9, 10, 11, 13, 14, 15, 16, 19,
-                23, 27, 28, 29, 30, 39,
+                23, 24, 27, 28, 29, 30, 39,
             ):
                 tone = "positive"
             elif display_id in (2, 12, 17, 18, 20, 34, 35, 36, 37, 38, 40):
@@ -154,6 +157,8 @@ class RewardFormatter:
                 "tone": tone,
                 "text": self._format_event_choice_reward_text(metadata, values),
             }
+            if display_id in (9, 37, 40) and effect_value_0 in owned_statuses:
+                reward_part["owned"] = True
             highlights = self._format_reward_highlights(metadata, values)
             if highlights:
                 reward_part["highlights"] = highlights
@@ -219,7 +224,9 @@ class RewardFormatter:
             return PARAMETER_NAMES.get(value, f"Param {value}")
 
         if value_type == EFFECT_VALUE_TYPE_CHARACTER:
-            return self._name_from_dict(self.character_name_dict, value) or f"Character {value}"
+            return (self._name_from_dict(self.character_name_dict, value)
+                    or self._name_from_dict(self.support_name_dict, value)
+                    or f"Character {value}")
 
         if value_type == EFFECT_VALUE_TYPE_SKILL:
             return self._name_from_dict(self.skill_name_dict, value) or f"Skill {value}"
@@ -240,7 +247,7 @@ class RewardFormatter:
             )
 
         if value_type == EFFECT_VALUE_TYPE_SCENARIO_VENUS_SPIRIT:
-            return f"Grand Masters spirit {value}"
+            return GODDESS_COLORS[value]
 
         if value_type == EFFECT_VALUE_TYPE_SCENARIO_LEGEND_BUFF_GAUGE:
             return f"Legend buff gauge {value}"
@@ -283,6 +290,9 @@ def _reward_kind(display_id):
 
     if display_id in (9, 10, 15, 16, 37, 40):
         return "status"
+
+    if display_id == 24:
+        return "fragment"
 
     return "unknown"
 

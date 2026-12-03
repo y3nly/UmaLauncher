@@ -469,7 +469,6 @@ class GrandMastersFragmentsSettings(se.NewSettings):
     }
 
 class GrandMastersFragmentsRow(hte.Row):
-    modern_column_width = 52
     long_name = "Grand Masters fragments"
     short_name = "Fragments"
     description = "[Scenario-specific] Shows the Insight Fragment offered at each facility and marks double rewards."

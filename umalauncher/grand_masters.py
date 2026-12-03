@@ -8,6 +8,12 @@ GODDESS_NAMES = {
     GODOLPHIN_BARB: "Godolphin Barb",
     BYERLEY_TURK: "Byerley Turk",
 }
+GODDESS_COLORS = {
+    DARLEY_ARABIAN: "red",
+    GODOLPHIN_BARB: "blue",
+    BYERLEY_TURK: "yellow",
+}
+INSIGHT_TREE_GODDESS_ORDER = (BYERLEY_TURK, DARLEY_ARABIAN, GODOLPHIN_BARB)
 # active_effect_group_id in single_mode_venus_crystal_group.
 WISDOM_GROUPS = {DARLEY_ARABIAN: 401, GODOLPHIN_BARB: 411, BYERLEY_TURK: 421}
 ACTION_NAMES = {7: "Rest", 3: "Recreation", 4: "Race"}
@@ -133,22 +139,26 @@ def insight_tree(data, chara_names, active):
     }
     goddesses = [
         {
-            "name": chara_names.get(chara_id) or default_name,
+            "name": chara_names.get(chara_id) or GODDESS_NAMES[chara_id],
+            "color": GODDESS_COLORS[chara_id],
             "level": levels.get(chara_id),
             "active": chara_id in active,
         }
-        for chara_id, default_name in GODDESS_NAMES.items()
+        for chara_id in INSIGHT_TREE_GODDESS_ORDER
         if chara_id in levels or chara_id in active
     ]
     # The final slot holds a goddess ID. It can linger in the packet on
     # the turn her wisdom is activated.
     ready_id = slots[14] if slots else 0
-    ready_name = None
+    ready = None
     if ready_id in GODDESS_NAMES and not active:
-        ready_name = chara_names.get(ready_id) or GODDESS_NAMES[ready_id]
+        ready = {
+            "name": chara_names.get(ready_id) or GODDESS_NAMES[ready_id],
+            "color": GODDESS_COLORS[ready_id],
+        }
     return {
         "gm_fragments": slots[:8] if slots else None,
         "gm_crystals": slots[8:14] if slots else None,
-        "gm_wisdom_ready": ready_name,
+        "gm_wisdom_ready": ready,
         "gm_goddesses": goddesses,
     }
