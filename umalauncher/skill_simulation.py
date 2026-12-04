@@ -206,7 +206,7 @@ def build_evaluation(chara, available, cm, course, style, metadata, prerequisite
             "track": initial['track'] if fixed_pool else pool['courses'][0] if pooled else {"location": cm["location"], "course": cm["course"],
                       "condition": cm["ground_condition"], "gateCount": 9},
             "season": initial.get('season', pool.get('fixedSeason', 0)) if pooled else cm["season"],
-            "weather": initial.get('weather', 1) if pooled else cm["weather"], "positionKeepMode": "NONE",
+            "weather": initial.get('weather', 1) if pooled else cm["weather"],
         },
         "acquiredSkillIds": sorted(learned),
         "unacquiredSkillIds": sorted(int(row["id"]) for row in rows),
