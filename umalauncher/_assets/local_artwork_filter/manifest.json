@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "UmaLauncher local artwork",
+  "version": "1.0",
+  "permissions": ["declarativeNetRequest"],
+  "declarative_net_request": {
+    "rule_resources": [
+      {"id": "local-artwork", "enabled": true, "path": "rules.json"}
+    ]
+  }
+}

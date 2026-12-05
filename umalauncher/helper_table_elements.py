@@ -805,15 +805,17 @@ class Preset():
                 continue
             name = str(race.get("name") or "G1 race")
             thumb_url = str(race.get("thumb_url") or "")
-            if not thumb_url:
-                continue
             escaped_name = html_lib.escape(name, quote=True)
-            escaped_url = html_lib.escape(thumb_url, quote=True)
+            artwork = escaped_name
+            if thumb_url:
+                escaped_url = html_lib.escape(thumb_url, quote=True)
+                artwork = (
+                    f'<img src="{escaped_url}" alt="{escaped_name}" '
+                    'width="68" height="34" loading="lazy" decoding="async">'
+                )
             g1_race_names.append(name)
             g1_race_items.append(
-                '<span class="modern-g1-race" title="'
-                f'{escaped_name}"><img src="{escaped_url}" alt="{escaped_name}" '
-                'width="68" height="34" loading="lazy" decoding="async"></span>'
+                f'<span class="modern-g1-race" title="{escaped_name}">{artwork}</span>'
             )
 
         g1_panel_html = ""
@@ -1246,7 +1248,11 @@ class Preset():
         
         turns_left = next_race['turn'] - cur_turn
         text = f"<p><b>{turns_left} turn{'' if turns_left == 1 else 's'}</b> until</p>"
-        img = f"<img width=100 height=50 src=\"{next_race['thumb_url']}\"/>"
+        race_name = html_lib.escape(next_race.get("name") or "Scheduled race", quote=True)
+        artwork = f"<strong>{race_name}</strong>"
+        if next_race.get("thumb_url"):
+            thumb_url = html_lib.escape(next_race["thumb_url"], quote=True)
+            artwork = f'<img width="100" height="50" src="{thumb_url}" alt="{race_name}">'
 
         fan_warning = ""
 
@@ -1254,7 +1260,7 @@ class Preset():
             fans_needed = next_race['fans'] - main_info['fans']
             fan_warning = f"""<p style="color: orange; margin: 0;"><b>{fans_needed} more</b> fans needed!</p>"""
 
-        return f"""<div id="schedule" style="display: flex; flex-direction: column; justify-content: center; align-items: center;"><div id="schedule-race-container" style="display: flex; align-items: center; gap: 0.5rem;">{text}{img}</div>{fan_warning}</div>"""
+        return f"""<div id="schedule" style="display: flex; flex-direction: column; justify-content: center; align-items: center;"><div id="schedule-race-container" style="display: flex; align-items: center; gap: 0.5rem;">{text}{artwork}</div>{fan_warning}</div>"""
 
     def generate_arc(self, main_info):
         if main_info['scenario_id'] != 6 or main_info['turn'] < 3:
@@ -1613,22 +1619,13 @@ class Preset():
                 logger.error(f"Race grade not found for program id {program_id}")
             if race_grade == 800 or race_grade == 700 or race_grade == 400: # Debut/OP/Pre-OP, ignore
                 continue
-            race_img_url = "https://gametora.com/images/umamusume/race_ribbons/utx_txt_grade_ribbon_"
-            if race_grade == 700:
-                race_img_url += "06.png" # Pre-OP
-            elif race_grade == 400:
-                race_img_url += "02.png" # OP
-            elif race_grade == 300:
-                race_img_url += "03.png" # G3
-            elif race_grade == 200:
-                race_img_url += "04.png" # G2
-            elif race_grade == 100:
-                race_img_url += "05.png" # G1
-            else:
-                race_img_url += "07.png" # EX
-            # race_img_url = self.get_thumb_url(program_id)
+            ribbon, grade_name = {300: (3, "G3"), 200: (4, "G2"), 100: (5, "G1")}.get(race_grade, (7, "EX"))
+            race_img_url = util.get_helper_artwork_url(f"race_ribbons/utx_txt_grade_ribbon_{ribbon:02}.webp")
+            ribbon_html = grade_name
+            if race_img_url:
+                ribbon_html = f'<img src="{race_img_url}" width="51" height="18.5" style="vertical-align:middle" alt="{grade_name}">'
             races_div += "<tr>"
-            races_div += f"<td><img src=\"{race_img_url}\" width=\"51\" height=\"18.5\" style=\"vertical-align:middle;\"/></td>"
+            races_div += f"<td>{ribbon_html}</td>"
             race_aptitudes = self._get_race_aptitudes(mdb.get_race_surface_dict()[program_id], mdb.get_race_distance_dict()[program_id], main_info['uma_aptitudes'])
             races_div += f"<td { 'style=\"font-weight:bold;\"' if race_aptitudes[0] and race_aptitudes[1] else ''}>{mdb.get_race_name_dict()[program_id]}</td>"
             races_div += f"<td>{self.get_race_details_text(mdb.get_race_surface_dict()[program_id], mdb.get_race_distance_dict()[program_id], main_info['uma_aptitudes'])}</td>"
@@ -1717,22 +1714,6 @@ class Preset():
             return "100"  # G1
         else:
             return "-"
-
-    def get_thumb_url(self, program_id):
-        program_data = mdb.get_program_id_data(program_id)
-        if not program_data:
-            util.show_warning_box(f"Could not get program data for program_id {program_id}")
-            return None
-
-        if program_data['base_program_id'] != 0:
-            program_data = mdb.get_program_id_data(program_data['base_program_id'])
-
-        if not program_data:
-            util.show_warning_box(f"Could not get program data for program_id {program_id}")
-            return None
-
-        thumb_url = f"https://gametora.com/images/umamusume/en/race_banners/thum_race_rt_000_{str(program_data['race_instance_id'])[:4]}_00.png"
-        return thumb_url
 
     def to_dict(self):
         return {

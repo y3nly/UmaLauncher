@@ -19,6 +19,8 @@ version.rc
 version_global.rc
 version_jp_steam.rc
 *.json
+!/_assets/local_artwork_filter/manifest.json
+!/_assets/local_artwork_filter/rules.json
 *.exe_
 *.csv
 *.gz

@@ -23,6 +23,7 @@ datas = [
     ("./_assets/trackblazer_scheduler/races.json", "_assets/trackblazer_scheduler"),
     ("./_assets/trackblazer_scheduler/epithets.json", "_assets/trackblazer_scheduler"),
     ("./_assets/training_helper", "_assets/training_helper"),
+    ("./_assets/local_artwork_filter", "_assets/local_artwork_filter"),
     (
         "./_assets/trackblazer_scheduler/vendor/glpk.js-5.0.0/index.js",
         "_assets/trackblazer_scheduler/vendor/glpk.js-5.0.0",
