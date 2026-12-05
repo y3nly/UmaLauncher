@@ -88,9 +88,6 @@ def get_modern_g1_races(races):
             if display_program_id in seen_programs:
                 continue
             thumbnail_id = display_data.get('race_thumbnail_id')
-            if isinstance(thumbnail_id, bool):
-                continue
-            thumbnail_id = int(thumbnail_id)
         except Exception:
             logger.error(
                 f"Could not resolve Modern G1 race {program_id}:\n"
@@ -105,10 +102,7 @@ def get_modern_g1_races(races):
                 or race_names.get(program_id)
                 or "G1 race"
             ),
-            "thumb_url": (
-                "https://media.gametora.com/umamusume/races/banners/en/"
-                f"{thumbnail_id}.png"
-            ),
+            "thumb_url": util.get_helper_artwork_url(f"race_banners/{thumbnail_id}.webp"),
         })
     return g1_races
 
@@ -170,15 +164,15 @@ class TrainingPartner():
                 support_data = support_card_dict[support_id]
                 chara_id = support_data[3]
                 self.chara_id = chara_id
-                self.img = f"https://gametora.com/images/umamusume/characters/icons/chr_icon_{chara_id}.png"
+                self.img = util.get_helper_artwork_url(f"portraits/{chara_id}.webp") or MISSING_CHARACTER_IMAGE
         elif partner_id > 1000:
             self.chara_id = partner_id
-            self.img = f"https://gametora.com/images/umamusume/characters/icons/chr_icon_{partner_id}.png"
+            self.img = util.get_helper_artwork_url(f"portraits/{partner_id}.webp") or MISSING_CHARACTER_IMAGE
         else:
             try:
                 chara_id = mdb.get_single_mode_unique_chara_dict()[chara_info['scenario_id']][partner_id]
                 self.chara_id = chara_id
-                self.img = f"https://gametora.com/images/umamusume/characters/icons/chr_icon_{chara_id}.png"
+                self.img = util.get_helper_artwork_url(f"portraits/{chara_id}.webp") or MISSING_CHARACTER_IMAGE
             except KeyError:
                 self.img = MISSING_CHARACTER_IMAGE
                 logger.error(f"Could not find unique chara_id for partner_id {partner_id} in scenario {chara_info['scenario_id']}")
@@ -932,6 +926,7 @@ class HelperTable():
         # Process scheduled races
         scheduled_races = []
         if 'reserved_race_array' in data:
+            race_names = mdb.get_race_program_name_dict()
             for race_data in data['reserved_race_array'][0]['race_array']:
                 program_data = mdb.get_program_id_data(race_data['program_id'])
                 if not program_data:
@@ -952,12 +947,14 @@ class HelperTable():
                 s_turn += month * 2
                 s_turn += half
                 s_turn += 1
-                thumb_url = f"https://gametora.com/images/umamusume/en/race_banners/thum_race_rt_000_{str(program_data['race_instance_id'])[:4]}_00.png"
+                thumbnail_id = program_data.get("race_thumbnail_id")
+                thumb_url = util.get_helper_artwork_url(f"race_banners/{thumbnail_id}.webp")
 
                 scheduled_races.append({
                     "turn": s_turn,
                     "fans": program_data['need_fan_count'],
-                    "thumb_url": thumb_url
+                    "thumb_url": thumb_url,
+                    "name": race_names.get(program_data["id"], "Scheduled race"),
                 })
             
             scheduled_races.sort(key=lambda x: x['turn'])
