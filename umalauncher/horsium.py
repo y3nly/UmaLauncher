@@ -3,6 +3,7 @@
 # and, in the case of multiple windows, which one is the one we want to use
 # Each open window will be an instance of a custom class.
 # Interacting with the browser will be done through this class.
+import json
 import os
 import socket
 import traceback
@@ -140,6 +141,36 @@ def get_bundled_blocklist():
     logger.info(f"Loaded {len(ADBLOCK_RULES_CACHE)} bundled ad blocklist rules.")
     return ADBLOCK_RULES_CACHE
 
+def _clear_chromium_crash_flag(profile_dir):
+    """Mark an existing Chromium profile as cleanly exited to avoid Restore bubbles."""
+    prefs_path = os.path.join(profile_dir, "Default", "Preferences")
+    if not os.path.isfile(prefs_path):
+        return
+    try:
+        with open(prefs_path, "r", encoding="utf-8") as handle:
+            prefs = json.load(handle)
+        profile = prefs.get("profile")
+        if not isinstance(profile, dict):
+            return
+        changed = False
+        if profile.get("exit_type") != "Normal":
+            profile["exit_type"] = "Normal"
+            changed = True
+        if profile.get("exited_cleanly") is not True:
+            profile["exited_cleanly"] = True
+            changed = True
+        if changed:
+            tmp_path = f"{prefs_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(prefs, handle)
+            os.replace(tmp_path, prefs_path)
+    except Exception:
+        logger.debug(
+            f"Could not clear Chromium crash flag in {prefs_path}:\n"
+            f"{traceback.format_exc()}"
+        )
+
+
 def chromium_setup(service, options_class, driver_class, profile, helper_url, settings, binary_path=None, base_port=9222, max_port=9229):
     service.creation_flags = CREATE_NO_WINDOW
     options = options_class()
@@ -159,12 +190,14 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
 
     # Use per-port profile folder to avoid conflicts if same profile used multiple times
     per_port_profile = profile + f"_p{port}"
+    _clear_chromium_crash_flag(per_port_profile)
 
     options.add_argument(f"--user-data-dir={per_port_profile}")
     options.add_argument(f"--remote-debugging-port={port}")
     options.add_experimental_option("useAutomationExtension", False) # Disable browser being controlled warning
     options.add_experimental_option("excludeSwitches", ["enable-automation"]) # Disable browser being controlled warning
     options.add_argument("--disable-web-security") # Disable CORS protections
+    options.add_argument("--hide-crash-restore-bubble")
 
     if not settings['enable_browser_override']:
         options.add_argument("--app=" + helper_url)
@@ -882,6 +915,11 @@ class BrowserWindow:
     @ensure_focus
     def fit_modern_table_width(self, dashboard_metrics=None):
         """Fit the helper to the fixed Modern table without moving it."""
+        # Do not call set_window_rect while minimized (e.g. hidden by Pair mode):
+        # ChromeDriver unminimizes and pops the window to the front.
+        hwnd = self.get_helper_hwnd()
+        if hwnd and win32gui.IsIconic(hwnd):
+            return False
         metrics = dashboard_metrics
         if not (
             isinstance(metrics, dict)
@@ -915,6 +953,8 @@ class BrowserWindow:
                 """
             )
         rect = self.driver.get_window_rect()
+        if rect.get("x", 0) <= -10666 and rect.get("y", 0) <= -10666:
+            return False
         frame_width = max(
             0.0,
             float(rect["width"]) - float(metrics["innerWidth"]),

@@ -23,6 +23,7 @@ import carrotjuicer
 import event_rewards
 import helper_table
 import helper_table_defaults
+import horsium
 import mdb
 import skill_activation
 import skill_planner
@@ -336,6 +337,111 @@ class FrontendStatusToneRegressionTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class HorsiumWindowRegressionTests(unittest.TestCase):
+    def test_clear_chromium_crash_flag_resets_crashed_preferences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefs_path = Path(tmp) / "Default" / "Preferences"
+            prefs_path.parent.mkdir(parents=True)
+            prefs_path.write_text(
+                json.dumps({"profile": {"exit_type": "Crashed", "exited_cleanly": False}}),
+                encoding="utf-8",
+            )
+            horsium._clear_chromium_crash_flag(tmp)
+            updated = json.loads(prefs_path.read_text(encoding="utf-8"))
+            self.assertEqual(updated["profile"]["exit_type"], "Normal")
+            self.assertIs(updated["profile"]["exited_cleanly"], True)
+
+    def test_chromium_setup_uses_app_url_and_hides_crash_restore_bubble(self):
+        captured = {}
+
+        class FakeOptions:
+            def __init__(self):
+                self.args = []
+                self.experimental = {}
+                self.page_load_strategy = None
+                self.enable_bidi = False
+                self.enable_webextensions = False
+
+            def add_argument(self, arg):
+                self.args.append(arg)
+
+            def add_experimental_option(self, name, value):
+                self.experimental[name] = value
+
+        class FakeDriver:
+            def __init__(self, service, options):
+                captured["options"] = options
+                self.cdp_calls = []
+                self.get_calls = []
+                self.command_executor = SimpleNamespace(
+                    client_config=SimpleNamespace(timeout=None)
+                )
+
+            def execute_cdp_cmd(self, cmd, params):
+                self.cdp_calls.append((cmd, params))
+
+            def get(self, url):
+                self.get_calls.append(url)
+
+            def quit(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = {
+                "browser_version": "",
+                "enable_browser_override": False,
+            }
+            with (
+                patch.object(horsium, "_is_port_open", return_value=False),
+                patch.object(horsium, "get_bundled_blocklist", return_value=[]),
+            ):
+                driver = horsium.chromium_setup(
+                    service=SimpleNamespace(creation_flags=0),
+                    options_class=FakeOptions,
+                    driver_class=FakeDriver,
+                    profile=os.path.join(tmp, "chr_profile"),
+                    helper_url="http://127.0.0.1:3150/training-helper",
+                    settings=settings,
+                )
+
+        opts = captured["options"]
+        self.assertIn("--app=http://127.0.0.1:3150/training-helper", opts.args)
+        self.assertNotIn("--app=about:blank", opts.args)
+        self.assertIn("--hide-crash-restore-bubble", opts.args)
+        self.assertFalse(opts.enable_bidi)
+        self.assertFalse(opts.enable_webextensions)
+        self.assertEqual(driver.get_calls, [])
+
+    def test_fit_modern_table_width_skips_resize_when_minimized(self):
+        bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        bw._driver_lock = horsium.threading.RLock()
+        bw.threader = SimpleNamespace(should_stop=False)
+        bw._opening_tab = True
+        bw.driver = Mock()
+        bw.get_helper_hwnd = Mock(return_value=12345)
+
+        with patch.object(horsium.win32gui, "IsIconic", return_value=True):
+            result = bw.fit_modern_table_width(
+                {"contentWidth": 304, "scrollbarWidth": 0, "innerWidth": 304}
+            )
+        self.assertFalse(result)
+        bw.driver.set_window_rect.assert_not_called()
+
+        # Also guard against Windows iconic coordinates if hwnd wasn't found yet.
+        bw.get_helper_hwnd = Mock(return_value=0)
+        bw.driver.get_window_rect.return_value = {
+            "x": -21333,
+            "y": -21333,
+            "width": 159,
+            "height": 27,
+        }
+        result = bw.fit_modern_table_width(
+            {"contentWidth": 304, "scrollbarWidth": 0, "innerWidth": 304}
+        )
+        self.assertFalse(result)
+        bw.driver.set_window_rect.assert_not_called()
 
 
 if __name__ == "__main__":
