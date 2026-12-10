@@ -116,6 +116,7 @@ class CarrotJuicer:
     previous_race_program_id = None
     last_data = None
     open_skill_window = False
+    _refresh_skill_window = False
     skill_browser = None
     last_skills_rect = None
     open_event_window = False
@@ -137,6 +138,7 @@ class CarrotJuicer:
         self.event_browser = None
         self.schedule_browser = None
         self.open_skill_window = False
+        self._refresh_skill_window = False
         self.open_event_window = False
         self.open_schedule_window = False
         self.last_browser_rect = None
@@ -355,7 +357,7 @@ class CarrotJuicer:
         """Request an evaluation of the selected CM and running style."""
         with self._skill_sim_condition:
             self._force_next_skill_simulation = True
-        self.open_skill_window = True
+        self._refresh_skill_window = True
 
     def request_skill_simulation_stop(self):
         self._skill_data_worker.cancel()
@@ -364,7 +366,7 @@ class CarrotJuicer:
 
     def request_skill_window_update(self):
         """Read the new mode/selection/planner choices on the browser thread."""
-        self.open_skill_window = True
+        self._refresh_skill_window = True
 
     def request_skill_plan(self, request):
         # HTTP waits on the worker, without entering the browser/packet cadence.
@@ -601,6 +603,7 @@ class CarrotJuicer:
                 rect=start_pos,
                 run_at_launch=setup_event_window,
                 window_title=self.EVENTS_WINDOW_TITLE,
+                allow_auto_recovery=False,
             )
         except Exception:
             logger.error(f"Could not open the Events window:\n{traceback.format_exc()}")
@@ -1770,22 +1773,31 @@ class CarrotJuicer:
                     f"Could not fit the Modern helper to its first dashboard:\n{traceback.format_exc()}"
                 )
 
-    def update_skill_window(self, simulation_update=None, data_completion=None):
+    def update_skill_window(self, simulation_update=None, data_completion=None, allow_reopen=True):
         try:
-            self._update_bashin_skill_window(simulation_update, data_completion)
+            self._update_bashin_skill_window(
+                simulation_update, data_completion, allow_reopen=allow_reopen
+            )
         except Exception:
             logger.error(f"Could not update the Bashin skill window:\n{traceback.format_exc()}")
             self._skill_window_rerun_requested = False
-            self.set_skill_window_sim_status(
-                "error", "Skill data or Bashin visualizer unavailable; click Run to retry"
-            )
+            if self.skill_browser and self.skill_browser.alive():
+                self.set_skill_window_sim_status(
+                    "error", "Skill data or Bashin visualizer unavailable; click Run to retry"
+                )
 
-    def _update_bashin_skill_window(self, simulation_update, data_completion):
+    def _update_bashin_skill_window(self, simulation_update, data_completion, allow_reopen=True):
         if self.should_stop:
             return
         chara = (self.last_helper_data or {}).get("chara_info")
+        if self.skill_browser is not None and not self.skill_browser.alive():
+            self._retire_auxiliary_window("skill", "skill_browser")
+            if not allow_reopen:
+                return
         opened = self.skill_browser is None
         if opened:
+            if not allow_reopen:
+                return
             self.skill_browser = horsium.BrowserWindow(
                 os.environ.get(
                     "UMALAUNCHER_SKILL_VISUALIZER_URL",
@@ -1794,9 +1806,10 @@ class CarrotJuicer:
                 self.threader,
                 rect=self.threader.settings["skills_position"],
                 run_at_launch=setup_skill_window,
+                allow_auto_recovery=False,
             )
-        else:
-            self.skill_browser.ensure_tab_open()
+        elif allow_reopen:
+            self.skill_browser.focus()
 
         if self.active_helper_mode == self.HELPER_UI_LEGACY and self.browser and self.browser.alive():
             self.browser.execute_script("window.skill_window_opened();")
@@ -1806,13 +1819,19 @@ class CarrotJuicer:
 
         # Check readiness and read the selection in the same page context:
         # a refresh between separate commands can discard the initialized bridge.
-        selection = WebDriverWait(self.skill_browser, 5).until(
-            lambda browser: browser.execute_script(
+        def _read_selection(browser):
+            if not browser.alive():
+                return {"_closed": True}
+            return browser.execute_script(
                 gt_scripts.SKILL_WINDOW_SELECTION_JS,
                 skill_simulation.career_id(chara),
                 skill_simulation.STYLES[chara["race_running_style"] - 1],
             )
-        )
+
+        selection = WebDriverWait(self.skill_browser, 5).until(_read_selection)
+        if not isinstance(selection, dict) or selection.get("_closed"):
+            self._retire_auxiliary_window("skill", "skill_browser")
+            return
         mode = selection["mode"]
         if mode not in ("ace", "rating") or selection["style"] not in skill_simulation.STYLES:
             raise ValueError("Invalid skill window selection")
@@ -2029,6 +2048,9 @@ class CarrotJuicer:
         if self.should_stop or not self.helper_table.show_schedule_optimizer_button:
             return
 
+        if self.schedule_browser and not self.schedule_browser.alive():
+            self._retire_auxiliary_window("schedule", "schedule_browser")
+
         if not self.schedule_browser:
             url = f"file:///{util.get_asset('_assets/trackblazer_scheduler/index.html').replace(chr(92), '/')}"
             self.schedule_browser = horsium.BrowserWindow(
@@ -2036,9 +2058,11 @@ class CarrotJuicer:
                 self.threader,
                 rect=self.threader.settings["schedule_position"],
                 run_at_launch=setup_schedule_window,
+                window_title="Uma Musume Trackblazer Scheduler",
+                allow_auto_recovery=False,
             )
         else:
-            self.schedule_browser.ensure_tab_open()
+            self.schedule_browser.focus()
 
         if (
             self.active_helper_mode == self.HELPER_UI_LEGACY
@@ -2100,6 +2124,21 @@ class CarrotJuicer:
 
         self._close_transients_requested = True
 
+    def _retire_auxiliary_window(self, name, attr):
+        win = getattr(self, attr, None)
+        if not win:
+            return
+        setattr(self, attr, None)
+        if name == "events":
+            self.open_event_window = False
+        elif name == "skill":
+            self._refresh_skill_window = False
+            self._skill_window_rerun_requested = False
+            self._force_next_skill_simulation = False
+        rect_callback = self._prepare_async_rect_capture(name, win)
+        self._flush_window_rect(name)
+        win.quit(rect_callback=rect_callback)
+
     def _poll_browser_health(self):
         """Retire Selenium sessions whose tracked browser tab disappeared."""
         windows = {
@@ -2147,17 +2186,21 @@ class CarrotJuicer:
         ):
             win = windows[name]
             if win and not alive[name] and getattr(self, attr, None) is win:
-                setattr(self, attr, None)
-                if name == "events":
-                    self.open_event_window = False
-                rect_callback = self._prepare_async_rect_capture(name, win)
-                self._flush_window_rect(name)
-                win.quit(rect_callback=rect_callback)
+                self._retire_auxiliary_window(name, attr)
 
     def _maintain_windows(self):
         """Run lightweight browser/window maintenance once per cadence tick."""
         if self.browser:
-            self.browser.enforce_z_order()
+            companion_windows = tuple(
+                win
+                for win in (
+                    self.skill_browser,
+                    getattr(self, "event_browser", None),
+                    self.schedule_browser,
+                )
+                if win is not None
+            )
+            self.browser.enforce_z_order(companion_windows=companion_windows)
             if self.reset_browser:
                 reset_position = self.get_browser_reset_position()
                 if reset_position:
@@ -2175,18 +2218,27 @@ class CarrotJuicer:
         data_completion = self._take_skill_data_completion()
         if self._cancel_requested_skill_simulation():
             pass
-        elif self.open_skill_window or (
-            self.skill_browser
-            and (
-                simulation_update is not None
-                or data_completion is not None
-                or self._skill_window_last_state_key != self._skill_window_state_key()
-            )
-        ):
-            self.open_skill_window = False
-            self.update_skill_window(
-                simulation_update=simulation_update, data_completion=data_completion
-            )
+        else:
+            explicit_open = bool(self.open_skill_window)
+            refresh_requested = bool(getattr(self, "_refresh_skill_window", False))
+            if explicit_open or (
+                self.skill_browser
+                and (
+                    refresh_requested
+                    or simulation_update is not None
+                    or data_completion is not None
+                    or self._skill_window_last_state_key != self._skill_window_state_key()
+                )
+            ):
+                self.open_skill_window = False
+                self._refresh_skill_window = False
+                self.update_skill_window(
+                    simulation_update=simulation_update,
+                    data_completion=data_completion,
+                    allow_reopen=explicit_open,
+                )
+            elif refresh_requested:
+                self._refresh_skill_window = False
 
         if self.open_schedule_window:
             self.open_schedule_window = False

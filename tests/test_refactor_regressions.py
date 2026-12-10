@@ -345,13 +345,32 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
             prefs_path = Path(tmp) / "Default" / "Preferences"
             prefs_path.parent.mkdir(parents=True)
             prefs_path.write_text(
-                json.dumps({"profile": {"exit_type": "Crashed", "exited_cleanly": False}}),
+                json.dumps(
+                    {
+                        "profile": {
+                            "exit_type": "Crashed",
+                            "exited_cleanly": False,
+                            "content_settings": {
+                                "exceptions": {
+                                    "images": {
+                                        "https://[*.]gametora.com,*": {"setting": 2},
+                                        "http://[*.]gametora.com,*": {"setting": 2},
+                                    }
+                                }
+                            },
+                        }
+                    }
+                ),
                 encoding="utf-8",
             )
             horsium._clear_chromium_crash_flag(tmp)
             updated = json.loads(prefs_path.read_text(encoding="utf-8"))
             self.assertEqual(updated["profile"]["exit_type"], "Normal")
             self.assertIs(updated["profile"]["exited_cleanly"], True)
+            self.assertEqual(
+                updated["profile"]["content_settings"]["exceptions"]["images"],
+                {},
+            )
 
     def test_chromium_setup_uses_app_url_and_hides_crash_restore_bubble(self):
         captured = {}
@@ -442,6 +461,115 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
         )
         self.assertFalse(result)
         bw.driver.set_window_rect.assert_not_called()
+
+    def test_enforce_z_order_keeps_helper_open_for_companion_windows(self):
+        bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        bw.settings = {"browser_pair": True, "browser_topmost": False}
+        bw.last_foreground_hwnd = 100  # game
+        bw._last_context_active = True
+        bw.get_helper_hwnd = Mock(return_value=200)
+        bw.get_game_hwnd = Mock(return_value=100)
+
+        skill_win = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        skill_win.driver = object()
+        skill_win.window_title = None
+        skill_win.url = "https://bashin.app/visualizer/?launcher=1"
+        skill_win._browser_pids = {4321}
+        skill_win._page_title = None
+
+        event_win = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        event_win.driver = object()
+        event_win.window_title = "Training Events | UmaLauncher"
+        event_win.url = "https://gametora.com/umamusume/training-event-helper"
+        event_win.get_helper_hwnd = Mock(return_value=300)
+        event_win._browser_pids = set()
+        event_win._page_title = None
+
+        companions = (skill_win, event_win)
+
+        # Focusing the Skill Helper (matched by PID) must NOT minimize the main helper.
+        with (
+            patch.object(horsium.win32gui, "GetForegroundWindow", return_value=400),
+            patch.object(horsium.win32gui, "IsIconic", return_value=False),
+            patch.object(horsium.win32gui, "GetWindowLong", return_value=0),
+            patch.object(horsium.win32gui, "ShowWindow") as show_window,
+            patch.object(horsium.win32gui, "SetWindowPos"),
+            patch.object(horsium.win32process, "GetWindowThreadProcessId", return_value=(1, 4321)),
+        ):
+            bw.enforce_z_order(companion_windows=companions)
+            show_window.assert_not_called()
+
+        # Focusing the Events Helper (matched by HWND) must NOT minimize the main helper.
+        with (
+            patch.object(horsium.win32gui, "GetForegroundWindow", return_value=300),
+            patch.object(horsium.win32gui, "IsIconic", return_value=False),
+            patch.object(horsium.win32gui, "GetWindowLong", return_value=0),
+            patch.object(horsium.win32gui, "ShowWindow") as show_window,
+            patch.object(horsium.win32gui, "SetWindowPos"),
+            patch.object(horsium.win32process, "GetWindowThreadProcessId", return_value=(1, 9999)),
+        ):
+            bw.enforce_z_order(companion_windows=companions)
+            show_window.assert_not_called()
+
+        # Focusing an unrelated external app MUST minimize the main helper.
+        with (
+            patch.object(horsium.win32gui, "GetForegroundWindow", return_value=999),
+            patch.object(horsium.win32gui, "IsIconic", return_value=False),
+            patch.object(horsium.win32gui, "ShowWindow") as show_window,
+            patch.object(horsium.win32process, "GetWindowThreadProcessId", return_value=(1, 8888)),
+        ):
+            bw.enforce_z_order(companion_windows=companions)
+            show_window.assert_called_once_with(200, horsium.win32con.SW_MINIMIZE)
+
+        # Returning from the external app to the Skill Helper restores the main helper.
+        with (
+            patch.object(horsium.win32gui, "GetForegroundWindow", return_value=400),
+            patch.object(horsium.win32gui, "IsIconic", return_value=True),
+            patch.object(horsium.win32gui, "GetWindowLong", return_value=0),
+            patch.object(horsium.win32gui, "ShowWindow") as show_window,
+            patch.object(horsium.win32gui, "SetWindowPos"),
+            patch.object(horsium.win32process, "GetWindowThreadProcessId", return_value=(1, 4321)),
+        ):
+            bw.enforce_z_order(companion_windows=companions)
+            show_window.assert_called_once_with(200, horsium.win32con.SW_RESTORE)
+
+    def test_auxiliary_window_does_not_auto_reopen_after_user_closes_it(self):
+        bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        bw._driver_lock = horsium.threading.RLock()
+        bw.threader = SimpleNamespace(should_stop=False)
+        bw.driver = None
+        bw._started_session = True
+        bw._allow_auto_recovery = False
+        bw.init_browser = Mock()
+
+        self.assertIs(bw.ensure_tab_open(), False)
+        bw.init_browser.assert_not_called()
+
+        # Background skill updates after the Skill Helper closes must retire it instead of reopening.
+        cj = carrotjuicer.CarrotJuicer.__new__(carrotjuicer.CarrotJuicer)
+        cj.should_stop = False
+        cj.last_helper_data = {"chara_info": {"race_running_style": 1}}
+        cj.threader = SimpleNamespace(settings={"skills_position": [0, 0, 800, 600]})
+        cj.active_helper_mode = cj.HELPER_UI_MODERN
+        cj.browser = None
+        cj.open_skill_window = False
+        cj._refresh_skill_window = False
+        cj._skill_window_rerun_requested = True
+        cj._force_next_skill_simulation = False
+        closed_skill = Mock()
+        closed_skill.alive.return_value = False
+        closed_skill.get_last_window_rect.return_value = None
+        cj.skill_browser = closed_skill
+
+        cj.request_skill_window_update()
+        self.assertFalse(cj.open_skill_window)
+        self.assertTrue(cj._refresh_skill_window)
+
+        with patch.object(carrotjuicer.horsium, "BrowserWindow") as ctor:
+            cj.update_skill_window(allow_reopen=False)
+        ctor.assert_not_called()
+        self.assertIsNone(cj.skill_browser)
+        closed_skill.quit.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -14,8 +14,10 @@ from functools import wraps
 from urllib.parse import urlparse
 from subprocess import CREATE_NO_WINDOW
 
+import psutil
 import win32con
 import win32gui
+import win32process
 from loguru import logger
 from selenium.common.exceptions import (
     NoSuchElementException,
@@ -159,6 +161,17 @@ def _clear_chromium_crash_flag(profile_dir):
         if profile.get("exited_cleanly") is not True:
             profile["exited_cleanly"] = True
             changed = True
+        image_exceptions = (
+            profile.get("content_settings", {})
+            .get("exceptions", {})
+            .get("images")
+        )
+        if isinstance(image_exceptions, dict):
+            for key in ("https://[*.]gametora.com,*", "http://[*.]gametora.com,*"):
+                entry = image_exceptions.get(key)
+                if isinstance(entry, dict) and entry.get("setting") == 2:
+                    del image_exceptions[key]
+                    changed = True
         if changed:
             tmp_path = f"{prefs_path}.tmp"
             with open(tmp_path, "w", encoding="utf-8") as handle:
@@ -401,11 +414,13 @@ class BrowserWindow:
         rect=None,
         run_at_launch=None,
         window_title=None,
+        allow_auto_recovery=True,
     ):
         self.url = url
         self.threader = threader
         self.settings = threader.settings
         self.window_title = window_title
+        self._allow_auto_recovery = bool(allow_auto_recovery)
         self._driver_lock = threading.RLock()
         self.driver: RemoteWebDriver = None
         self.active_tab_handle = None
@@ -414,7 +429,10 @@ class BrowserWindow:
         self.browser_name = "Auto"
         self.latest_error = ""
         self.last_foreground_hwnd = None
+        self._last_context_active = False
         self._cached_hwnd = 0
+        self._browser_pids = set()
+        self._page_title = None
         self._opening_tab = False
         self._started_session = False
         self._ever_opened = False
@@ -545,6 +563,8 @@ class BrowserWindow:
                     self._retire_driver()
 
             if self._started_session:
+                if not getattr(self, "_allow_auto_recovery", True):
+                    return False
                 if (
                     self._automatic_recovery_attempts
                     >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS
@@ -583,6 +603,7 @@ class BrowserWindow:
             self._opening_tab = True
             try:
                 self.run_script_at_launch()
+                self._capture_window_identity()
                 self.last_window_rect = self.driver.get_window_rect()
             except Exception:
                 logger.error(
@@ -683,6 +704,96 @@ class BrowserWindow:
             util.show_warning_box("Uma Launcher: Unable to reach browser.", f"Webbrowser is unable to open.<br><br>If this problem persists, try restarting your computer<br>or selecting a different browser in the preferences.<br><br>Extra info:<br>{self.latest_error}")
         return wrapper
 
+    def _capture_window_identity(self):
+        """Record this browser's OS process IDs and title for paired-window matching."""
+        pids = set()
+        page_title = None
+        driver = self.driver
+        if driver is not None:
+            try:
+                caps = getattr(driver, "capabilities", None)
+                if isinstance(caps, dict) and caps.get("moz:processID"):
+                    pids.add(int(caps["moz:processID"]))
+            except Exception:
+                pass
+            try:
+                service_proc = getattr(getattr(driver, "service", None), "process", None)
+                service_pid = getattr(service_proc, "pid", None)
+                if service_pid:
+                    for child in psutil.Process(service_pid).children(recursive=False):
+                        if (child.name() or "").lower() != "conhost.exe":
+                            pids.add(child.pid)
+            except Exception:
+                pass
+            if not getattr(self, "window_title", None):
+                try:
+                    title = driver.title
+                    if isinstance(title, str) and title.strip():
+                        page_title = title.strip()
+                except Exception:
+                    pass
+        self._browser_pids = pids
+        self._page_title = page_title
+
+    def _get_any_window_hwnd(self):
+        """Find this browser window's HWND by explicit title, cached PID, or page title."""
+        if getattr(self, "window_title", None) or "training-event-helper" in getattr(self, "url", ""):
+            hwnd = self.get_helper_hwnd()
+            if hwnd:
+                return hwnd
+
+        cached_hwnd = getattr(self, "_cached_hwnd", 0)
+        if cached_hwnd and win32gui.IsWindow(cached_hwnd) and win32gui.IsWindowVisible(cached_hwnd):
+            return cached_hwnd
+
+        pids = getattr(self, "_browser_pids", None) or set()
+        page_title = getattr(self, "_page_title", None)
+        matches = []
+
+        def collect(candidate, _extra):
+            if not win32gui.IsWindowVisible(candidate):
+                return
+            if pids:
+                try:
+                    _, pid = win32process.GetWindowThreadProcessId(candidate)
+                    if pid in pids and win32gui.GetWindowText(candidate):
+                        matches.append(candidate)
+                        return
+                except Exception:
+                    pass
+            if page_title and page_title in win32gui.GetWindowText(candidate):
+                matches.append(candidate)
+
+        if pids or page_title:
+            win32gui.EnumWindows(collect, None)
+        self._cached_hwnd = matches[0] if matches else 0
+        return self._cached_hwnd
+
+    def owns_hwnd(self, hwnd, foreground_pid=None):
+        """Return True if ``hwnd`` belongs to this open UmaLauncher browser window."""
+        if not hwnd or not self.driver:
+            return False
+        if getattr(self, "window_title", None) or "training-event-helper" in getattr(self, "url", ""):
+            if hwnd == self.get_helper_hwnd():
+                return True
+        pids = getattr(self, "_browser_pids", None)
+        if pids and foreground_pid and foreground_pid in pids:
+            return True
+        page_title = getattr(self, "_page_title", None)
+        if page_title:
+            try:
+                if page_title in win32gui.GetWindowText(hwnd):
+                    self._cached_hwnd = hwnd
+                    if foreground_pid:
+                        if pids is None:
+                            self._browser_pids = {foreground_pid}
+                        else:
+                            pids.add(foreground_pid)
+                    return True
+            except Exception:
+                pass
+        return False
+
     def get_helper_hwnd(self):
         target_title = getattr(self, "window_title", None) or self.DEFAULT_HELPER_TITLE
         cached_hwnd = getattr(self, "_cached_hwnd", 0)
@@ -727,7 +838,7 @@ class BrowserWindow:
                 )
 
         try:
-            hwnd = self.get_helper_hwnd()
+            hwnd = self._get_any_window_hwnd()
             if not hwnd:
                 return False
             if win32gui.IsIconic(hwnd):
@@ -758,13 +869,14 @@ class BrowserWindow:
         if self.settings["browser_pair"] != is_paired:
             self.settings["browser_pair"] = is_paired
 
-    def enforce_z_order(self):
+    def enforce_z_order(self, companion_windows=()):
         """
         Keeps topmost and game-pairing behavior independent.
 
-        Pairing minimizes the helper when focus leaves the game/helper context,
-        and restores it when focus returns to the game. Top keeps the helper
-        above other windows regardless of pairing.
+        Pairing minimizes the helper when focus leaves the game and UmaLauncher
+        window context (including Event, Skill, and Schedule helper windows),
+        and restores it when focus returns. Top keeps the helper above other
+        windows regardless of pairing.
         """
         try:
             helper_hwnd = self.get_helper_hwnd()
@@ -776,19 +888,39 @@ class BrowserWindow:
             foreground_hwnd = win32gui.GetForegroundWindow()
             is_minimized = win32gui.IsIconic(helper_hwnd)
 
-            # Transition Detection
-            # We need to capture the previous state locally before we update self.last_foreground_hwnd
-            previous_hwnd = self.last_foreground_hwnd
-            just_switched_to_game = (foreground_hwnd == game_hwnd) and (previous_hwnd != game_hwnd)
-            focus_changed = (previous_hwnd != foreground_hwnd)
-
-            # Update Global Tracker
-            self.last_foreground_hwnd = foreground_hwnd
+            is_companion_active = False
+            if foreground_hwnd and foreground_hwnd not in (game_hwnd, helper_hwnd):
+                try:
+                    _, foreground_pid = win32process.GetWindowThreadProcessId(foreground_hwnd)
+                except Exception:
+                    foreground_pid = 0
+                if foreground_pid == os.getpid():
+                    is_companion_active = True
+                else:
+                    for companion in companion_windows:
+                        if companion is not None and companion.owns_hwnd(
+                            foreground_hwnd, foreground_pid
+                        ):
+                            is_companion_active = True
+                            break
 
             is_context_active = (
                 foreground_hwnd == game_hwnd
                 or foreground_hwnd == helper_hwnd
+                or is_companion_active
             )
+
+            # Transition Detection
+            # Capture previous state locally before updating trackers.
+            previous_hwnd = self.last_foreground_hwnd
+            was_context_active = getattr(self, "_last_context_active", False)
+            just_entered_context = is_context_active and not was_context_active
+            focus_changed = (previous_hwnd != foreground_hwnd)
+
+            # Update Global Trackers
+            self.last_foreground_hwnd = foreground_hwnd
+            self._last_context_active = is_context_active
+
             is_pair_mode = self.settings["browser_pair"]
 
             if is_pair_mode:
@@ -799,7 +931,7 @@ class BrowserWindow:
 
                 # Don't immediately undo a manual minimize performed from the helper.
                 if (
-                    just_switched_to_game
+                    just_entered_context
                     and is_minimized
                     and previous_hwnd != helper_hwnd
                 ):
@@ -1032,6 +1164,8 @@ class BrowserWindow:
                     f"{traceback.format_exc()}"
                 )
         self._cached_hwnd = 0
+        self._browser_pids = set()
+        self._page_title = None
         retire_driver(
             driver,
             close_tab=True,
@@ -1049,6 +1183,8 @@ class BrowserWindow:
             self.driver = None
             self.active_tab_handle = None
             self._cached_hwnd = 0
+            self._browser_pids = set()
+            self._page_title = None
         retire_driver(driver)
 
 
