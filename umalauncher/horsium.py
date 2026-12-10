@@ -4,6 +4,7 @@
 # Each open window will be an instance of a custom class.
 # Interacting with the browser will be done through this class.
 import os
+import socket
 import traceback
 import time
 import threading
@@ -12,13 +13,13 @@ from functools import wraps
 from urllib.parse import urlparse
 from subprocess import CREATE_NO_WINDOW
 
-import psutil
 import win32con
 import win32gui
 from loguru import logger
 from selenium.common.exceptions import (
     NoSuchElementException,
     NoSuchFrameException,
+    NoSuchWindowException,
     StaleElementReferenceException,
     WebDriverException,
 )
@@ -36,10 +37,8 @@ from selenium.webdriver.firefox.webdriver import WebDriver as FirefoxWebDriver
 from selenium.webdriver.firefox.service import Service as FirefoxService
 from selenium.webdriver.edge.service import Service as EdgeService
 from selenium.webdriver.chrome.service import Service as ChromeService
-from selenium.common.exceptions import NoSuchWindowException
 from urllib3.exceptions import ReadTimeoutError
 import util
-import socket
 
 _DRIVER_REAPER_QUEUE = queue.Queue()
 _DRIVER_REAPER_THREAD = None
@@ -299,17 +298,16 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
     logger.debug(f"Chromium started on debug port {port} using profile {per_port_profile}")
     return browser
 
-def chrome_setup(helper_url, settings):
-    driver_path = None
-    if settings['enable_browser_override']:
-        new_path = settings['browser_custom_driver']
-        if new_path:
-            driver_path = new_path
-    
-    binary_path = None
-    if settings['enable_browser_override']:
-        binary_path = settings['browser_custom_binary']
+def _get_custom_browser_paths(settings):
+    if not settings["enable_browser_override"]:
+        return None, None
+    driver_path = settings["browser_custom_driver"] or None
+    binary_path = settings["browser_custom_binary"] or None
+    return driver_path, binary_path
 
+
+def chrome_setup(helper_url, settings):
+    driver_path, binary_path = _get_custom_browser_paths(settings)
     logger.debug(f"Chrome driver path: {driver_path}")
     logger.debug(f"Chrome binary path: {binary_path}")
 
@@ -320,17 +318,23 @@ def chrome_setup(helper_url, settings):
         profile=util.get_appdata("chr_profile"),
         helper_url=helper_url,
         settings=settings,
-        binary_path=binary_path
+        binary_path=binary_path,
     )
 
+
 def edge_setup(helper_url, settings):
+    driver_path, binary_path = _get_custom_browser_paths(settings)
+    logger.debug(f"Edge driver path: {driver_path}")
+    logger.debug(f"Edge binary path: {binary_path}")
+
     return chromium_setup(
-        service=EdgeService(),
+        service=EdgeService(executable_path=driver_path) if driver_path else EdgeService(),
         options_class=EdgeOptions,
         driver_class=EdgeWebDriver,
         profile=util.get_appdata("edg_profile"),
         helper_url=helper_url,
-        settings=settings
+        settings=settings,
+        binary_path=binary_path,
     )
 
 BROWSER_LIST = {
@@ -377,8 +381,10 @@ class BrowserWindow:
         self.browser_name = "Auto"
         self.latest_error = ""
         self.last_foreground_hwnd = None
+        self._cached_hwnd = 0
         self._opening_tab = False
         self._started_session = False
+        self._ever_opened = False
         self._automatic_recovery_attempts = 0
         self._recovery_stop_logged = False
         
@@ -539,6 +545,7 @@ class BrowserWindow:
                 return
 
             self.active_tab_handle = self.driver.window_handles[0]
+            self._ever_opened = True
             self.driver.switch_to.window(self.active_tab_handle)
             self._opening_tab = True
             try:
@@ -634,6 +641,8 @@ class BrowserWindow:
                             return run_action_once()
 
                     if self.ensure_tab_open() is False:
+                        if not self._ever_opened:
+                            break
                         return None
                     if self.driver:
                         return run_action_once()
@@ -641,42 +650,20 @@ class BrowserWindow:
             util.show_warning_box("Uma Launcher: Unable to reach browser.", f"Webbrowser is unable to open.<br><br>If this problem persists, try restarting your computer<br>or selecting a different browser in the preferences.<br><br>Extra info:<br>{self.latest_error}")
         return wrapper
 
-    def get_browser_pid(self):
-        with self._driver_lock:
-            if self.driver is not None and 'moz:processID' in self.driver.capabilities:
-                return self.driver.capabilities['moz:processID']
-
-        browsers = ['chrome.exe', 'msedge.exe', 'chromium.exe']
-        if self.settings['enable_browser_override'] and self.settings['browser_custom_binary']:
-            browsers.append( os.path.basename(self.settings['browser_custom_binary'])  )
-        # Chromium-based (chrome/edge) browsers should be launched with the --app= flag.
-        # The app flag isn't passed to custom browser binaries, so we check for that later
-        for process in psutil.process_iter():
-            try:
-                if process.name() in browsers:
-                    if f'--app={self.url}' in process.cmdline():
-                        return process.pid
-            except Exception as e:
-                logger.warning( "Error getting browser PID:" )
-                logger.warning(traceback.format_exc())
-        # If we didn't find a process with the --app= flag (likely a custom browser binary), try to find it by looking for the webdriver flag
-        for process in psutil.process_iter():
-            try:
-                if (process.name() in browsers
-                    and '--test-type=webdriver' in process.cmdline()
-                    and process.parent().name() not in browsers):
-                    # Look for the top-level browser process only (it's what has the window)
-                    return process.pid
-            except Exception as e:
-                logger.warning( "Error getting browser PID:" )
-                logger.warning(traceback.format_exc())
-        logger.warning("Could not get browser PID!")
-        return None
-
     def get_helper_hwnd(self):
         target_title = getattr(self, "window_title", None) or self.DEFAULT_HELPER_TITLE
+        cached_hwnd = getattr(self, "_cached_hwnd", 0)
+        if (
+            cached_hwnd
+            and win32gui.IsWindow(cached_hwnd)
+            and win32gui.IsWindowVisible(cached_hwnd)
+            and target_title in win32gui.GetWindowText(cached_hwnd)
+        ):
+            return cached_hwnd
+
         hwnd = win32gui.FindWindow(None, target_title)
         if hwnd and win32gui.IsWindowVisible(hwnd):
+            self._cached_hwnd = hwnd
             return hwnd
 
         matches = []
@@ -689,7 +676,8 @@ class BrowserWindow:
                 matches.append(candidate)
 
         win32gui.EnumWindows(collect, None)
-        return matches[0] if matches else 0
+        self._cached_hwnd = matches[0] if matches else 0
+        return self._cached_hwnd
 
     def focus(self):
         """Restore and activate this browser window without creating a new tab."""
@@ -729,11 +717,13 @@ class BrowserWindow:
 
     def set_topmost(self, is_topmost):
         """Updates whether the helper should remain above other windows."""
-        self.settings["browser_topmost"] = is_topmost
+        if self.settings["browser_topmost"] != is_topmost:
+            self.settings["browser_topmost"] = is_topmost
 
     def set_pair(self, is_paired):
         """Updates whether the helper follows the game's focus state."""
-        self.settings["browser_pair"] = is_paired
+        if self.settings["browser_pair"] != is_paired:
+            self.settings["browser_pair"] = is_paired
 
     def enforce_z_order(self):
         """
@@ -855,8 +845,15 @@ class BrowserWindow:
             return operation(driver)
         finally:
             # Do not let a successful or failing iframe operation leak its
-            # browsing context into the next dashboard command.
-            driver.switch_to.default_content()
+            # browsing context into the next dashboard command, and do not
+            # mask the original error if the browser has already disconnected.
+            try:
+                driver.switch_to.default_content()
+            except Exception:
+                logger.debug(
+                    "Could not restore top-level frame context:\n"
+                    f"{traceback.format_exc()}"
+                )
 
     @ensure_focus
     def run_in_frame(self, frame_reference, operation, timeout=10):
@@ -975,6 +972,7 @@ class BrowserWindow:
             self.driver = None
             self.active_tab_handle = None
         if driver is None:
+            self._cached_hwnd = 0
             return
         # A replacement helper may be created immediately after close()
         # returns. Modern has an explicit title and Legacy has a distinct
@@ -993,6 +991,7 @@ class BrowserWindow:
                     "Could not hide retiring browser window:\n"
                     f"{traceback.format_exc()}"
                 )
+        self._cached_hwnd = 0
         retire_driver(
             driver,
             close_tab=True,
@@ -1009,6 +1008,7 @@ class BrowserWindow:
             driver = self.driver
             self.driver = None
             self.active_tab_handle = None
+            self._cached_hwnd = 0
         retire_driver(driver)
 
 

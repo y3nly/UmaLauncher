@@ -23,6 +23,13 @@ GODDESSES_SUPPORT_ID = 30137
 FRAGMENT_COLORS = ("Red", "Blue", "Yellow")
 FRAGMENT_STATS = ("Speed", "Stamina", "Power", "Guts", "Wit", "Skill Pts")
 
+_SUPPORT_CARD_SLOTS = 6
+_TRAINING_COMMAND_TYPE = 1
+_TREE_SLOT_COUNT = 15
+_FRAGMENT_SLOT_COUNT = 8
+_CRYSTAL_SLOT_END = 14
+_READY_WISDOM_INDEX = 14
+
 
 def fragment_label(fragment_id, kind):
     if fragment_id == 0:
@@ -53,14 +60,17 @@ def training_portraits(data, chara_info, unique_characters, chara_names):
         target = row.get("target_id")
         partner = partner_for_target.get(target, target)
         chara = row.get("chara_id")
-        if type(partner) is int and partner > 6 and type(chara) is int:
+        if type(partner) is int and partner > _SUPPORT_CARD_SLOTS and type(chara) is int:
             reported.setdefault(partner, set()).add(chara)
 
     # A command can also contain the raw character ID or a scenario NPC ID
     # from single_mode_unique_chara. A turn-specific identity takes precedence.
     identities = {chara: {chara} for chara in GODDESS_NAMES}
-    identities.update({partner: {chara} for partner, chara in unique_characters.items()
-                       if chara in GODDESS_NAMES})
+    identities.update({
+        partner: {chara}
+        for partner, chara in unique_characters.items()
+        if chara in GODDESS_NAMES
+    })
     identities.update(reported)
     portraits = {}
     for partner, members in identities.items():
@@ -75,15 +85,19 @@ def training_portraits(data, chara_info, unique_characters, chara_names):
 
     # The equipped group has one training assignment and one bond gauge.
     for index, card in enumerate(chara_info.get("support_card_array") or (), start=1):
-        if card.get("support_card_id") == GODDESSES_SUPPORT_ID:
-            portraits[card.get("position", index)] = {
-                "name": "Progenitors and Guides", "img": _training_icon(DARLEY_ARABIAN),
+        if isinstance(card, dict) and card.get("support_card_id") == GODDESSES_SUPPORT_ID:
+            position = card.get("position")
+            slot = position if type(position) is int else index
+            portraits[slot] = {
+                "name": "Progenitors and Guides",
+                "img": _training_icon(DARLEY_ARABIAN),
             }
     return portraits
 
 
 def active_wisdom_ids(data, turn):
     active = set()
+    has_numeric_turn = type(turn) is int
     for row in _packet_rows(data, "venus_spirit_active_effect_info_array"):
         chara_id = row.get("chara_id")
         if chara_id not in WISDOM_GROUPS:
@@ -93,8 +107,11 @@ def active_wisdom_ids(data, turn):
         if group is not None and group != WISDOM_GROUPS[chara_id]:
             continue
         begin, end = row.get("begin_turn"), row.get("end_turn")
-        if (begin and turn < begin) or (end and turn > end):
-            continue
+        if has_numeric_turn:
+            if type(begin) is int and begin and turn < begin:
+                continue
+            if type(end) is int and end and turn > end:
+                continue
         active.add(chara_id)
     return active
 
@@ -109,8 +126,8 @@ def fragment_offers(data):
         double = row.get("is_boost") == 1
         # Legacy packets can identify training by command_id alone. Other
         # actions share command IDs and must be distinguished by command_type.
-        command_type = row.get("command_type", 1)
-        if command_type == 1:
+        command_type = row.get("command_type", _TRAINING_COMMAND_TYPE)
+        if command_type == _TRAINING_COMMAND_TYPE:
             training[row.get("command_id")] = (fragment_id, double)
         elif command_type in ACTION_NAMES:
             actions[command_type] = {
@@ -126,10 +143,10 @@ def insight_tree(data, chara_names, active):
     # on partial responses and should not be displayed as eight empty slots.
     slots = None
     if data.get("spirit_info_array") is not None:
-        slots = [0] * 15
+        slots = [0] * _TREE_SLOT_COUNT
         for row in _packet_rows(data, "spirit_info_array"):
             slot, spirit = row.get("spirit_num"), row.get("spirit_id")
-            if type(slot) is int and 1 <= slot <= 15 and type(spirit) is int and spirit >= 0:
+            if type(slot) is int and 1 <= slot <= _TREE_SLOT_COUNT and type(spirit) is int and spirit >= 0:
                 slots[slot - 1] = spirit
 
     levels = {
@@ -149,7 +166,7 @@ def insight_tree(data, chara_names, active):
     ]
     # The final slot holds a goddess ID. It can linger in the packet on
     # the turn her wisdom is activated.
-    ready_id = slots[14] if slots else 0
+    ready_id = slots[_READY_WISDOM_INDEX] if slots else 0
     ready = None
     if ready_id in GODDESS_NAMES and not active:
         ready = {
@@ -157,8 +174,8 @@ def insight_tree(data, chara_names, active):
             "color": GODDESS_COLORS[ready_id],
         }
     return {
-        "gm_fragments": slots[:8] if slots else None,
-        "gm_crystals": slots[8:14] if slots else None,
+        "gm_fragments": slots[:_FRAGMENT_SLOT_COUNT] if slots else None,
+        "gm_crystals": slots[_FRAGMENT_SLOT_COUNT:_CRYSTAL_SLOT_END] if slots else None,
         "gm_wisdom_ready": ready,
         "gm_goddesses": goddesses,
     }

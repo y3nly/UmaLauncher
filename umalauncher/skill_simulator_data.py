@@ -7,12 +7,15 @@ or maintained skill snapshot is used.
 
 from __future__ import annotations
 
+from collections import Counter
+from contextlib import closing
+import itertools
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
-from collections import Counter
-from pathlib import Path
+import threading
 
 NORMAL_SKILL_ID_MIN = 200000
 
@@ -401,24 +404,10 @@ def apply_master_record(
 
 
 EFFECT_NAMES = {
-    "targetSpeed": "Target Speed",
-    "acceleration": "Acceleration",
-    "heal": "Stamina",
-    "currentSpeed": "Current Speed",
+    **{k: v for k, v in EFFECT_DISPLAY_NAMES.items() if k != "invokeRare"},
     "speedWithDecel": "Current Speed",
-    "laneChangeSpeed": "Lane Change Speed",
-    "passiveSpeed": "Passive Speed",
-    "passiveStamina": "Passive Stamina",
-    "passivePower": "Passive Power",
-    "passiveGuts": "Passive Guts",
-    "passiveWisdom": "Passive Wisdom",
     "vision": "Vision",
     "strategyDisruption": "Strategy Disruption",
-    "startMultiply": "Start Multiply",
-    "startAdd": "Start Add",
-    "temptationRate": "Temptation Rate",
-    "fixLane": "Fix Lane",
-    "oonige": "Runaway",
 }
 
 
@@ -489,6 +478,35 @@ def structured_effect_types(effects):
         result.append(effect_type)
     return result
 
+_SNAPSHOT_CACHE_VERSION = 1
+
+
+def _build_families(catalog: dict[int, dict]) -> dict[int, tuple[dict, tuple[tuple[int, tuple[dict, ...]], ...]]]:
+    grouped: dict[int, list[dict]] = {}
+    for record in catalog.values():
+        if record["group_rate"] > 0 and record["skill_category"] != UNIQUE_SKILL_CATEGORY:
+            grouped.setdefault(record["group_id"] or record["id"], []).append(record)
+    families = {}
+    for group, family in grouped.items():
+        family.sort(key=lambda row: (row["group_rate"], row["id"]))
+        tiers = tuple(
+            (rate, tuple(ranks))
+            for rate, ranks in itertools.groupby(family, key=lambda row: row["group_rate"])
+        )
+        families[group] = (family[0], tiers)
+    return families
+
+
+def _write_atomic_bytes(path: Path, content: bytes) -> None:
+    temporary = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temporary.write_bytes(content)
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 class SkillDataSnapshot:
     """One derived local file, invalidated by the installed database fingerprint."""
 
@@ -497,7 +515,35 @@ class SkillDataSnapshot:
         self.path = None
         self.metadata = {}
         self.catalog = {}
+        self.families = None
         self._stamp = None
+
+    def _try_load_cached(self, stamp: tuple[str, int, int]) -> bool:
+        path = self.cache_dir / "master-skills.json"
+        cache_path = self.cache_dir / "master-skills.cache.json"
+        if not path.is_file() or not cache_path.is_file():
+            return False
+        try:
+            payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return False
+        if (not isinstance(payload, dict)
+                or payload.get("version") != _SNAPSHOT_CACHE_VERSION
+                or tuple(payload.get("stamp") or ()) != stamp
+                or not isinstance(payload.get("metadata"), dict)
+                or not isinstance(payload.get("catalog"), dict)):
+            return False
+        try:
+            metadata = {int(k): v for k, v in payload["metadata"].items()}
+            catalog = {int(k): v for k, v in payload["catalog"].items()}
+        except (TypeError, ValueError):
+            return False
+        self.path = path
+        self.metadata = metadata
+        self.catalog = catalog
+        self.families = _build_families(catalog)
+        self._stamp = stamp
+        return True
 
     def refresh(self, db_path):
         db_path = Path(db_path).resolve()
@@ -508,7 +554,10 @@ class SkillDataSnapshot:
         self.path = self._stamp = None
         self.metadata = {}
         self.catalog = {}
-        with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as connection:
+        self.families = None
+        if self._try_load_cached(stamp):
+            return
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             rows = [dict(row) for row in connection.execute("SELECT * FROM skill_data")]
             texts = {(row["category"], str(row["index"])): row["text"] for row in connection.execute(
@@ -547,13 +596,23 @@ class SkillDataSnapshot:
         after = db_path.stat()
         if (after.st_mtime_ns, after.st_size) != stamp[1:]:
             raise RuntimeError("The game database changed while loading skills; click Run again")
+        catalog = {
+            row["id"]: dict(row, name=texts.get((47, str(row["id"])), ""),
+                            baseCost=costs.get(str(row["id"]), 0))
+            for row in rows
+        }
         content = json.dumps(skills, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        cache_content = json.dumps({
+            "version": _SNAPSHOT_CACHE_VERSION,
+            "stamp": list(stamp),
+            "metadata": metadata,
+            "catalog": catalog,
+        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         path = self.cache_dir / "master-skills.json"
-        temporary = path.with_suffix(f".{os.getpid()}.tmp")
-        temporary.write_bytes(content)
-        os.replace(temporary, path)
+        _write_atomic_bytes(path, content)
+        _write_atomic_bytes(self.cache_dir / "master-skills.cache.json", cache_content)
         self.path = path
         self.metadata, self._stamp = metadata, stamp
-        self.catalog = {row['id']: dict(row, name=texts.get((47, str(row['id'])), ''),
-                                       baseCost=costs.get(str(row['id']), 0)) for row in rows}
+        self.catalog = catalog
+        self.families = _build_families(catalog)
