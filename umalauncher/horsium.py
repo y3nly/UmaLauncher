@@ -3,6 +3,7 @@
 # and, in the case of multiple windows, which one is the one we want to use
 # Each open window will be an instance of a custom class.
 # Interacting with the browser will be done through this class.
+import json
 import os
 import traceback
 import time
@@ -48,6 +49,11 @@ _DRIVER_REAPER_STOP = object()
 _DRIVER_REAPER_STOPPING = False
 _DRIVER_CLEANUP_THREADS = set()
 _DRIVER_CLEANUP_LOCK = threading.Lock()
+_PROFILE_LOCK = threading.Lock()
+_RESERVED_PROFILES = set()
+_CHROMIUM_PROCESS_NAMES = frozenset({"chrome.exe", "msedge.exe", "chromium.exe", "brave.exe"})
+_DRIVER_EXIT_WAIT_SECONDS = 1.5
+_DRIVER_TERMINATE_WAIT_SECONDS = 1.0
 ADBLOCK_RULES_CACHE = None
 ADBLOCK_MINIMUM_DOMAIN_COUNT = 1_000
 WEBDRIVER_COMMAND_TIMEOUT = 10.0
@@ -141,6 +147,252 @@ def get_bundled_blocklist():
     logger.info(f"Loaded {len(ADBLOCK_RULES_CACHE)} bundled ad blocklist rules.")
     return ADBLOCK_RULES_CACHE
 
+def _normalize_profile_path(profile_dir):
+    return os.path.normcase(os.path.abspath(str(profile_dir).strip().strip('"')))
+
+
+def _extract_user_data_dir(cmdline):
+    if not cmdline:
+        return None
+    for index, arg in enumerate(cmdline):
+        if not isinstance(arg, str):
+            continue
+        lower = arg.lower()
+        if lower.startswith("--user-data-dir="):
+            value = arg.split("=", 1)[1].strip().strip('"')
+            return _normalize_profile_path(value) if value else None
+        if lower == "--user-data-dir" and index + 1 < len(cmdline):
+            value = str(cmdline[index + 1]).strip().strip('"')
+            return _normalize_profile_path(value) if value else None
+    return None
+
+
+def _get_live_chromium_profile_pids(extra_browser_names=()):
+    """Return ``{normalized_profile_dir: set(pids)}`` for running Chromium processes."""
+    allowed_names = _CHROMIUM_PROCESS_NAMES
+    if extra_browser_names:
+        allowed_names = allowed_names | {
+            str(name).lower() for name in extra_browser_names if name
+        }
+    profiles = {}
+    try:
+        iterator = psutil.process_iter(["pid", "name", "cmdline"])
+    except Exception:
+        return profiles
+    for proc in iterator:
+        try:
+            name = (proc.info.get("name") or "").lower()
+            if name not in allowed_names:
+                continue
+            profile_key = _extract_user_data_dir(proc.info.get("cmdline"))
+            if profile_key:
+                profiles.setdefault(profile_key, set()).add(proc.info["pid"])
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+        except Exception:
+            continue
+    return profiles
+
+
+def _collect_driver_browser_pids(driver, profile_dir=None, extra_browser_names=()):
+    """Collect browser PIDs associated with a WebDriver session."""
+    pids = set()
+    if driver is None:
+        return pids
+    try:
+        caps = getattr(driver, "capabilities", None)
+        if isinstance(caps, dict) and caps.get("moz:processID"):
+            pids.add(int(caps["moz:processID"]))
+    except Exception:
+        pass
+    try:
+        service_proc = getattr(getattr(driver, "service", None), "process", None)
+        service_pid = getattr(service_proc, "pid", None)
+        if service_pid:
+            for child in psutil.Process(service_pid).children(recursive=False):
+                if (child.name() or "").lower() != "conhost.exe":
+                    pids.add(child.pid)
+    except Exception:
+        pass
+    if profile_dir:
+        norm_profile = _normalize_profile_path(profile_dir)
+        live_profiles = _get_live_chromium_profile_pids(extra_browser_names)
+        pids.update(live_profiles.get(norm_profile, ()))
+    return pids
+
+
+def _reserve_chromium_slot(profile, base_port, max_port, extra_browser_names=()):
+    """Atomically reserve the first port/profile slot not owned, listening, or in use."""
+    live_profiles = _get_live_chromium_profile_pids(extra_browser_names)
+    with _PROFILE_LOCK:
+        for port in range(base_port, max_port):
+            per_port_profile = profile + f"_p{port}"
+            norm_profile = _normalize_profile_path(per_port_profile)
+            if norm_profile in _RESERVED_PROFILES:
+                continue
+            if norm_profile in live_profiles:
+                continue
+            if _is_port_open(port):
+                continue
+            _RESERVED_PROFILES.add(norm_profile)
+            return port, per_port_profile, norm_profile
+    raise RuntimeError(f"No free debug port available between {base_port} and {max_port}")
+
+
+def _release_chromium_profile(profile_key):
+    if not profile_key:
+        return
+    with _PROFILE_LOCK:
+        _RESERVED_PROFILES.discard(profile_key)
+
+
+def _clear_chromium_crash_flag(profile_dir):
+    """Sanitize Chromium Preferences before launch so reopening stays clean."""
+    prefs_path = os.path.join(profile_dir, "Default", "Preferences")
+    if not os.path.isfile(prefs_path):
+        return
+    try:
+        with open(prefs_path, "r", encoding="utf-8") as handle:
+            prefs = json.load(handle)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        # A truncated/empty Preferences file (e.g. from an interrupted shutdown)
+        # makes ChromeDriver fail with "cannot parse internal JSON template".
+        try:
+            os.remove(prefs_path)
+            logger.warning(f"Removed corrupted Chromium Preferences file: {prefs_path}")
+        except OSError:
+            logger.debug(
+                f"Could not remove corrupted Chromium Preferences {prefs_path}:\n"
+                f"{traceback.format_exc()}"
+            )
+        return
+    except Exception:
+        logger.debug(
+            f"Could not read Chromium Preferences {prefs_path}:\n"
+            f"{traceback.format_exc()}"
+        )
+        return
+
+    try:
+        profile = prefs.get("profile") if isinstance(prefs, dict) else None
+        if not isinstance(profile, dict):
+            return
+        changed = False
+        if profile.get("exit_type") != "Normal":
+            profile["exit_type"] = "Normal"
+            changed = True
+        if profile.get("exited_cleanly") is not True:
+            profile["exited_cleanly"] = True
+            changed = True
+        image_exceptions = (
+            profile.get("content_settings", {})
+            .get("exceptions", {})
+            .get("images")
+        )
+        if isinstance(image_exceptions, dict):
+            for key in ("https://[*.]gametora.com,*", "http://[*.]gametora.com,*"):
+                entry = image_exceptions.get(key)
+                if isinstance(entry, dict) and entry.get("setting") == 2:
+                    del image_exceptions[key]
+                    changed = True
+        if changed:
+            tmp_path = f"{prefs_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(prefs, handle)
+            os.replace(tmp_path, prefs_path)
+    except Exception:
+        logger.debug(
+            f"Could not clear Chromium crash flag in {prefs_path}:\n"
+            f"{traceback.format_exc()}"
+        )
+
+
+def _reap_driver_processes(
+    browser_pids=(),
+    service_pid=None,
+    profile_dir=None,
+    extra_browser_names=(),
+    wait_timeout=_DRIVER_EXIT_WAIT_SECONDS,
+):
+    """Ensure retired browser and driver processes exit instead of leaking hidden zombies."""
+    target_pids = {int(pid) for pid in browser_pids if pid}
+    if service_pid:
+        target_pids.add(int(service_pid))
+    if profile_dir:
+        norm_profile = _normalize_profile_path(profile_dir)
+        target_pids.update(
+            _get_live_chromium_profile_pids(extra_browser_names).get(norm_profile, ())
+        )
+    if not target_pids:
+        return
+
+    def _collect_live(pids):
+        live = []
+        seen = set()
+        for pid in pids:
+            if pid in seen or pid == os.getpid():
+                continue
+            try:
+                proc = psutil.Process(pid)
+                if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                    continue
+                seen.add(pid)
+                live.append(proc)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        return live
+
+    procs = _collect_live(target_pids)
+    if not procs:
+        return
+
+    try:
+        _, alive = psutil.wait_procs(procs, timeout=max(0.0, wait_timeout))
+    except Exception:
+        alive = _collect_live(target_pids)
+
+    if not alive:
+        return
+
+    # Include any remaining child processes (e.g. renderers/network services)
+    # before escalating to terminate -> kill.
+    expanded = []
+    seen_pids = set()
+    for proc in alive:
+        try:
+            for child in proc.children(recursive=True):
+                if child.pid not in seen_pids and child.pid != os.getpid():
+                    seen_pids.add(child.pid)
+                    expanded.append(child)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+        if proc.pid not in seen_pids and proc.pid != os.getpid():
+            seen_pids.add(proc.pid)
+            expanded.append(proc)
+
+    for proc in expanded:
+        try:
+            proc.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+
+    try:
+        _, still_alive = psutil.wait_procs(expanded, timeout=_DRIVER_TERMINATE_WAIT_SECONDS)
+    except Exception:
+        still_alive = [p for p in expanded if p.is_running()]
+
+    for proc in still_alive:
+        try:
+            proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+    if still_alive:
+        try:
+            psutil.wait_procs(still_alive, timeout=0.5)
+        except Exception:
+            pass
+
+
 def chromium_setup(service, options_class, driver_class, profile, helper_url, settings, binary_path=None, base_port=9222, max_port=9229):
     service.creation_flags = CREATE_NO_WINDOW
     options = options_class()
@@ -148,32 +400,47 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
 
     options.page_load_strategy = 'eager'
 
+    extra_browser_names = ()
     if binary_path:
         options.binary_location = binary_path
+        extra_browser_names = (os.path.basename(binary_path),)
 
-    # Find first free port
-    for port in range(base_port, max_port):
-        if not _is_port_open(port):
-            break
-    else:
-        raise RuntimeError(f"No free debug port available between {base_port} and {max_port}")
+    port, per_port_profile, profile_key = _reserve_chromium_slot(
+        profile,
+        base_port,
+        max_port,
+        extra_browser_names=extra_browser_names,
+    )
 
-    # Use per-port profile folder to avoid conflicts if same profile used multiple times
-    per_port_profile = profile + f"_p{port}"
+    browser = None
+    try:
+        _clear_chromium_crash_flag(per_port_profile)
 
-    options.add_argument(f"--user-data-dir={per_port_profile}")
-    options.add_argument(f"--remote-debugging-port={port}")
-    options.add_experimental_option("useAutomationExtension", False) # Disable browser being controlled warning
-    options.add_experimental_option("excludeSwitches", ["enable-automation"]) # Disable browser being controlled warning
-    options.add_argument("--disable-web-security") # Disable CORS protections
+        options.add_argument(f"--user-data-dir={per_port_profile}")
+        options.add_argument(f"--remote-debugging-port={port}")
+        options.add_experimental_option("useAutomationExtension", False) # Disable browser being controlled warning
+        options.add_experimental_option("excludeSwitches", ["enable-automation"]) # Disable browser being controlled warning
+        options.add_argument("--disable-web-security") # Disable CORS protections
+        options.add_argument("--hide-crash-restore-bubble")
 
-    if not settings['enable_browser_override']:
-        options.add_argument("--app=" + helper_url)
+        if not settings['enable_browser_override']:
+            options.add_argument("--app=" + helper_url)
 
-    browser = driver_class(service=service, options=options)
+        browser = driver_class(service=service, options=options)
+        service_pid = getattr(getattr(service, "process", None), "pid", None)
+        browser_pids = _collect_driver_browser_pids(
+            browser,
+            profile_dir=per_port_profile,
+            extra_browser_names=extra_browser_names,
+        )
+        browser._ul_profile_key = profile_key
+        browser._ul_profile_dir = per_port_profile
+        browser._ul_service_pid = service_pid
+        browser._ul_browser_pids = set(browser_pids)
+        browser._ul_extra_browser_names = extra_browser_names
 
-    # List of patterns to block
-    blocked_urls = [
+        # List of patterns to block
+        blocked_urls = [
         # Header bidding / prebid
         "*://*.presage.io/*",
         "*://presage.io/*",
@@ -278,23 +545,39 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         "*://*.outbrain.com/*",
     ]
 
-    blocked_urls.extend(get_bundled_blocklist())
-    blocked_urls = list(dict.fromkeys(blocked_urls))
+        blocked_urls.extend(get_bundled_blocklist())
+        blocked_urls = list(dict.fromkeys(blocked_urls))
 
-    browser.execute_cdp_cmd("Network.enable", {})
-    browser.execute_cdp_cmd(
-        "Network.setBlockedURLs",
-        {"urls": blocked_urls}
-    )
-    
-    if settings['enable_browser_override']:
-        browser.get(helper_url)
+        browser.execute_cdp_cmd("Network.enable", {})
+        browser.execute_cdp_cmd(
+            "Network.setBlockedURLs",
+            {"urls": blocked_urls}
+        )
 
-    # Browser startup, CDP configuration, and an explicit initial navigation
-    # can legitimately take longer than an ordinary runtime command. Apply the
-    # short deadline only after initialization so a stalled dashboard script
-    # cannot freeze the packet thread without making startup brittle.
-    browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
+        if settings['enable_browser_override']:
+            browser.get(helper_url)
+
+        # Browser startup, CDP configuration, and an explicit initial navigation
+        # can legitimately take longer than an ordinary runtime command. Apply the
+        # short deadline only after initialization so a stalled dashboard script
+        # cannot freeze the packet thread without making startup brittle.
+        browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
+    except Exception:
+        service_pid = getattr(getattr(service, "process", None), "pid", None)
+        browser_pids = set(getattr(browser, "_ul_browser_pids", ())) if browser is not None else set()
+        if browser is not None:
+            try:
+                browser.quit()
+            except Exception:
+                pass
+        _reap_driver_processes(
+            browser_pids=browser_pids,
+            service_pid=service_pid,
+            profile_dir=per_port_profile,
+            extra_browser_names=extra_browser_names,
+        )
+        _release_chromium_profile(profile_key)
+        raise
 
     logger.debug(f"Chromium started on debug port {port} using profile {per_port_profile}")
     return browser
@@ -1020,28 +1303,54 @@ def quit_one_driver(
     rect_callback=None,
 ):
     logger.debug(f"Closing driver in thread {threading.get_ident()}")
+    profile_key = getattr(driver, "_ul_profile_key", None) if driver else None
+    profile_dir = getattr(driver, "_ul_profile_dir", None) if driver else None
+    extra_browser_names = getattr(driver, "_ul_extra_browser_names", ()) if driver else ()
+    service_pid = getattr(driver, "_ul_service_pid", None) if driver else None
+    if driver and not service_pid:
+        service_pid = getattr(getattr(getattr(driver, "service", None), "process", None), "pid", None)
+    browser_pids = set(getattr(driver, "_ul_browser_pids", ())) if driver else set()
     if driver:
-        if close_tab:
+        browser_pids.update(
+            _collect_driver_browser_pids(
+                driver,
+                profile_dir=profile_dir,
+                extra_browser_names=extra_browser_names,
+            )
+        )
+
+    try:
+        if driver:
+            if close_tab:
+                try:
+                    if active_tab_handle in driver.window_handles:
+                        driver.switch_to.window(active_tab_handle)
+                        last_window_rect = driver.get_window_rect()
+                        if window is not None and last_window_rect:
+                            window.last_window_rect = last_window_rect
+                        if rect_callback is not None and last_window_rect:
+                            try:
+                                rect_callback(last_window_rect)
+                            except Exception:
+                                logger.debug(
+                                    f"WebDriver rect callback failed:\n{traceback.format_exc()}"
+                                )
+                        driver.close()
+                except Exception:
+                    logger.debug(f"WebDriver tab cleanup failed:\n{traceback.format_exc()}")
             try:
-                if active_tab_handle in driver.window_handles:
-                    driver.switch_to.window(active_tab_handle)
-                    last_window_rect = driver.get_window_rect()
-                    if window is not None and last_window_rect:
-                        window.last_window_rect = last_window_rect
-                    if rect_callback is not None and last_window_rect:
-                        try:
-                            rect_callback(last_window_rect)
-                        except Exception:
-                            logger.debug(
-                                f"WebDriver rect callback failed:\n{traceback.format_exc()}"
-                            )
-                    driver.close()
+                driver.quit()
             except Exception:
-                logger.debug(f"WebDriver tab cleanup failed:\n{traceback.format_exc()}")
-        try:
-            driver.quit()
-        except Exception:
-            logger.debug(f"WebDriver cleanup failed:\n{traceback.format_exc()}")
+                logger.debug(f"WebDriver cleanup failed:\n{traceback.format_exc()}")
+    finally:
+        if driver:
+            _reap_driver_processes(
+                browser_pids=browser_pids,
+                service_pid=service_pid,
+                profile_dir=profile_dir,
+                extra_browser_names=extra_browser_names,
+            )
+        _release_chromium_profile(profile_key)
     logger.debug(f"Finished closing driver in thread {threading.get_ident()}")
 
 
