@@ -59,8 +59,14 @@ ADBLOCK_RULES_CACHE = None
 ADBLOCK_MINIMUM_DOMAIN_COUNT = 1_000
 WEBDRIVER_COMMAND_TIMEOUT = 10.0
 MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 1
+AUTOMATIC_RECOVERY_RESET_SECONDS = 60.0
+AUTOMATIC_RECOVERY_COOLDOWN_SECONDS = 120.0
 PAGE_NAVIGATION_TIMEOUT = 5.0
 PAGE_NAVIGATION_POLL_INTERVAL = 0.1
+
+
+class FrameOperationTimeoutError(TimeoutError):
+    """Raised when a child iframe times out while the top-level page remains healthy."""
 
 
 def set_browser_version(options: ArgOptions, settings):
@@ -677,6 +683,8 @@ class BrowserWindow:
         self._ever_opened = False
         self._automatic_recovery_attempts = 0
         self._recovery_stop_logged = False
+        self._session_started_at = None
+        self._recovery_exhausted_at = None
         
         self.ensure_tab_open()
 
@@ -808,14 +816,27 @@ class BrowserWindow:
                     self._automatic_recovery_attempts
                     >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS
                 ):
-                    if not self._recovery_stop_logged:
-                        logger.error(
-                            "Automatic browser recovery stopped after one "
-                            "replacement session"
-                        )
-                        self._recovery_stop_logged = True
-                    return False
+                    exhausted_at = getattr(self, "_recovery_exhausted_at", None)
+                    now = time.monotonic()
+                    if (
+                        exhausted_at is not None
+                        and (now - exhausted_at) >= AUTOMATIC_RECOVERY_COOLDOWN_SECONDS
+                    ):
+                        self._automatic_recovery_attempts = 0
+                        self._recovery_stop_logged = False
+                        self._recovery_exhausted_at = None
+                    else:
+                        if exhausted_at is None:
+                            self._recovery_exhausted_at = now
+                        if not self._recovery_stop_logged:
+                            logger.error(
+                                "Automatic browser recovery paused after exhausting "
+                                "recovery attempts; will retry after cooldown"
+                            )
+                            self._recovery_stop_logged = True
+                        return False
                 self._automatic_recovery_attempts += 1
+                self._recovery_exhausted_at = None
                 logger.warning("Starting one automatic browser recovery session")
 
             self._started_session = True
@@ -844,6 +865,7 @@ class BrowserWindow:
                 self.run_script_at_launch()
                 self._capture_window_identity()
                 self.last_window_rect = self.driver.get_window_rect()
+                self._session_started_at = time.monotonic()
             except Exception:
                 logger.error(
                     "Failed to initialize browser session:\n"
@@ -929,6 +951,16 @@ class BrowserWindow:
                             and page_state.get("ready") is True
                             and urls_match(page_state.get("url", ""), self.url)
                         ):
+                            session_started_at = getattr(self, "_session_started_at", None)
+                            if (
+                                self._automatic_recovery_attempts > 0
+                                and session_started_at is not None
+                                and (time.monotonic() - session_started_at)
+                                >= AUTOMATIC_RECOVERY_RESET_SECONDS
+                            ):
+                                self._automatic_recovery_attempts = 0
+                                self._recovery_stop_logged = False
+                                self._recovery_exhausted_at = None
                             # Do not replay func after an error: several browser
                             # actions click or mutate state and are not idempotent.
                             return run_action_once()
@@ -1247,6 +1279,27 @@ class BrowserWindow:
                 switch_when_available
             )
             return operation(driver)
+        except ReadTimeoutError as exc:
+            # A stalled third-party iframe (e.g. GameTora) can time out even
+            # while the local Modern helper page stays responsive. Probe the
+            # top-level page so ensure_focus does not tear down a healthy window.
+            top_level_healthy = False
+            try:
+                driver.switch_to.default_content()
+                page_state = driver.execute_script(self.PAGE_SENTINEL_SCRIPT)
+                top_level_healthy = (
+                    isinstance(page_state, dict)
+                    and page_state.get("ready") is True
+                    and urls_match(page_state.get("url", ""), self.url)
+                )
+            except Exception:
+                top_level_healthy = False
+            if top_level_healthy:
+                raise FrameOperationTimeoutError(
+                    f"Frame operation timed out in {frame_reference!r} "
+                    "while top-level helper page remained healthy"
+                ) from exc
+            raise
         finally:
             # Do not let a successful or failing iframe operation leak its
             # browsing context into the next dashboard command, and do not
