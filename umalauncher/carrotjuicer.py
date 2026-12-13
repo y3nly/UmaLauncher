@@ -80,6 +80,7 @@ class CarrotJuicer:
     MODERN_HELPER_URL = "http://127.0.0.1:3150/training-helper"
     EVENTS_WINDOW_TITLE = "Events | UmaLauncher"
     GAMETORA_EVENT_FRAME_ID = "gametora-event-frame"
+    GAMETORA_FRAME_RETRY_COOLDOWN = 30.0
     EVENT_FOCUS_VERIFY_TIMEOUT = 2.0
     WINDOW_MAINTENANCE_INTERVAL = 0.5
     SELENIUM_HEALTH_INTERVAL = 2.0
@@ -1062,6 +1063,9 @@ class CarrotJuicer:
     def ensure_modern_event_frame(self):
         if not self.browser:
             return False
+        now = time.monotonic()
+        if now < getattr(self.browser, "_gametora_frame_retry_after", 0.0):
+            return False
         if getattr(self.browser, "gametora_frame_ready", False):
             try:
                 healthy = self.browser.execute_script_in_frame(
@@ -1096,13 +1100,28 @@ class CarrotJuicer:
                 )
                 if healthy:
                     return True
+            except horsium.FrameOperationTimeoutError:
+                self.browser.gametora_frame_ready = False
+                self.browser._gametora_frame_retry_after = (
+                    time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
+                )
+                logger.warning(
+                    "GameTora event frame timed out; keeping the Modern helper "
+                    f"open and skipping GameTora lookups for {self.GAMETORA_FRAME_RETRY_COOLDOWN:.0f}s."
+                )
+                return False
             except Exception:
                 pass
             self.browser.gametora_frame_ready = False
         try:
             setup_gametora_event_frame(self.browser, self.helper_url, timeout=8)
+            self.browser._gametora_frame_retry_after = 0.0
             return True
         except Exception:
+            self.browser.gametora_frame_ready = False
+            self.browser._gametora_frame_retry_after = (
+                time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
+            )
             logger.warning(
                 "GameTora event frame is unavailable; the event drawer will remain hidden.\n"
                 f"{traceback.format_exc()}"
@@ -2964,6 +2983,8 @@ def setup_gametora_event_frame(browser, gametora_url, timeout=8):
                 )
                 if document_ready:
                     break
+            except horsium.ReadTimeoutError:
+                raise
             except Exception:
                 pass
             time.sleep(0.1)
