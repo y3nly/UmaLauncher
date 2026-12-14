@@ -2104,6 +2104,11 @@ class CarrotJuicer:
         if self.browser:
             self.browser.set_pair(is_paired)
 
+    def set_gm_insight_tree_open(self, is_open):
+        enabled = bool(is_open)
+        if self.threader.settings["gm_insight_tree_open"] != enabled:
+            self.threader.settings["gm_insight_tree_open"] = enabled
+
     def run_with_catch(self):
         try:
             self.run()
@@ -2427,13 +2432,15 @@ def setup_modern_helper_page(browser, gametora_url):
             gametoraUrl: arguments[0],
             topmost: arguments[1],
             paired: arguments[2],
-            theme: arguments[3]
+            theme: arguments[3],
+            gmDetailsOpen: arguments[4]
         });
         """,
         gametora_url,
         browser.threader.settings["browser_topmost"],
         browser.threader.settings["browser_pair"],
         helper_theme.build_theme(browser.threader.settings),
+        bool(browser.threader.settings["gm_insight_tree_open"]),
     )
     carrotjuicer = getattr(browser.threader, "carrotjuicer", None)
     extensions = getattr(carrotjuicer, "runtime_extensions", None)

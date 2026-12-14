@@ -176,6 +176,17 @@ def pair():
     return "", 200
 
 
+@app.route("/gm-insight-tree", methods=["POST"])
+def gm_insight_tree():
+    is_open, error = _parse_json_body()
+    if error is not None:
+        return error
+    juicer = _get_carrotjuicer()
+    if juicer:
+        juicer.set_gm_insight_tree_open(bool(is_open))
+    return "", 200
+
+
 class UmaServer:
     def __init__(self, incoming_threader):
         global threader

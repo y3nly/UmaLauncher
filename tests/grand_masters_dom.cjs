@@ -3,10 +3,14 @@ const fs = require('node:fs');
 const {JSDOM} = require('jsdom');
 
 const turns = JSON.parse(fs.readFileSync(0, 'utf8'));
+const fetched = [];
 const dom = new JSDOM(fs.readFileSync(process.argv[2], 'utf8'), {
   runScripts: 'dangerously', url: 'http://localhost/',
   beforeParse(window) {
-    window.fetch = async () => ({ok: true});
+    window.fetch = async (url, init) => {
+      fetched.push({url: String(url), body: init?.body});
+      return {ok: true};
+    };
     window.ResizeObserver = class { observe() {} disconnect() {} };
   },
 });
@@ -64,6 +68,13 @@ try {
   assert.equal(fragmentsAndActions.querySelector('.modern-gm-fragments').children.length, 8);
   assertVisibleActionRewards(fragmentsAndActions);
   assert.equal(fragmentsAndActions.querySelector('details'), null);
+  assert.equal(render(turns.initial).querySelector('details').open, false);
+  const gmPosts = fetched.filter(item => item.url.endsWith('/gm-insight-tree'));
+  assert.deepEqual(gmPosts.map(item => item.body), ['false']);
+
+  window.UL_CONFIGURE({gmDetailsOpen: true});
+  assert.equal(render(turns.initial).querySelector('details').open, true);
+  window.UL_CONFIGURE({gmDetailsOpen: false});
   assert.equal(render(turns.initial).querySelector('details').open, false);
 } finally {
   window.close();
