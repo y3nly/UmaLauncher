@@ -36,9 +36,10 @@ are retained for the current career.
 
 - **Ace** uses actual trainee stats, aptitudes, acquired skills, and unique level with Great mood and
   up to 2,000 paired GlobalSim trials. Fixed-course comparisons can stop early when the estimate
-  is precise enough. Opening or selecting Ace, new hints, and newly acquired skills request a full
-  evaluation. CM/style changes wait for **Run**. Hint-level, unique-level, stat, SP, and aptitude
-  changes update local costs/ratings without triggering a simulation.
+  is precise enough. **Solo** starts automatically the first time you open Ace in a Skills window.
+  It estimates the trainee's performance in isolation. Choose **Full** and press **Run** to include
+  positioning, traffic and opponents. Older visualizers without this selector use Full.
+  Offers, costs and ratings refresh during training. Press **Run** to simulate updated inputs.
 - **Parent** uses published CM values and actual trainee rating to recommend purchases toward
   **SS at 17,500**. The planner prefers useful CM skills and adds rating-efficient choices when needed.
   If SS is unreachable, it says so, maximizes CM usefulness first, then maximizes rating with otherwise
@@ -60,8 +61,8 @@ multiplied by 100. Parent performance remains the published individual-skill bas
 ranks' CM values. Combined purchase values are estimates, not a simulation of the whole bundle.
 
 The green **Run** button becomes a red **Stop** during an Ace evaluation, including after switching modes.
-Existing results stay visible. New skill updates in Ace queue one latest follow-up without interrupting
-the active run. Only explicit Stop or launcher shutdown terminates an evaluation; there is no time limit.
+Existing results stay visible. Repeated clicks do not queue extra runs. **Stop**, closing the Skills
+window, ending the career or exiting UmaLauncher cancels the active evaluation.
 Rating/planning work runs separately from both packet handling and the simulator.
 
 The Ace worker is a modified [GlobalSim v77](https://github.com/daftuyda/GlobalSim)

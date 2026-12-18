@@ -57,8 +57,9 @@ def training_helper_asset(filename):
 @app.route("/open-skill-window", methods=["POST"])
 def open_skills_window():
     juicer = _get_carrotjuicer()
-    if juicer:
-        juicer.open_skill_window = True
+    if not juicer:
+        return "UmaLauncher is not running", 503
+    juicer.open_skill_window = True
     return "", 200
 
 
@@ -73,16 +74,16 @@ def open_event_window():
 @app.route("/rerun-skill-simulation", methods=["POST"])
 def rerun_skill_simulation():
     juicer = _get_carrotjuicer()
-    if juicer:
-        juicer.request_skill_simulation_rerun()
+    if not juicer or not juicer.request_skill_simulation_rerun(request.get_data(as_text=True)):
+        return "", 409
     return "", 200
 
 
 @app.route("/stop-skill-simulation", methods=["POST"])
 def stop_skill_simulation():
     juicer = _get_carrotjuicer()
-    if juicer:
-        juicer.request_skill_simulation_stop()
+    if not juicer or not juicer.request_skill_simulation_stop(request.get_data(as_text=True)):
+        return "", 409
     return "", 200
 
 

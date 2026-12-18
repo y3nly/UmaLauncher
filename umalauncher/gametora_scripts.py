@@ -1272,17 +1272,18 @@ window.update_overlay = function() {
 // Skill window.
 window.await_skill_window_timeout = null;
 window.await_skill_window = function() {
-    window.await_skill_window_timeout = setTimeout(function() {
-        ul_skills.style.filter = "";
-    }, 15000);
-
+    if (window.await_skill_window_timeout !== null) return;
+    window.await_skill_window_timeout = setTimeout(window.skill_window_opened, 30000);
+    ul_skills.setAttribute('aria-busy', 'true');
     ul_skills.style.filter = "brightness(0.5)";
-    fetch('http://127.0.0.1:3150/open-skill-window', { method: 'POST' });
+    fetch('http://127.0.0.1:3150/open-skill-window', { method: 'POST' })
+        .then(response => { if (!response.ok) window.skill_window_opened(); })
+        .catch(window.skill_window_opened);
 };
 window.skill_window_opened = function() {
-    if (window.await_skill_window_timeout) {
-        clearTimeout(window.await_skill_window_timeout);
-    }
+    clearTimeout(window.await_skill_window_timeout);
+    window.await_skill_window_timeout = null;
+    ul_skills.removeAttribute('aria-busy');
     ul_skills.style.filter = "";
 };
 ul_skills.addEventListener("click", window.await_skill_window);
@@ -1343,6 +1344,14 @@ if (checkbox && !checkbox.checked) {
 """
 
 SKILL_WINDOW_BRIDGE_JS = """
+const skillWindowToken = arguments[0];
+const stopUrl = 'http://127.0.0.1:3150/stop-skill-simulation';
+// The regular Selenium health check can be blocked in the training helper.
+window.addEventListener('pagehide', () => {
+    if (!navigator.sendBeacon?.(stopUrl, skillWindowToken)) {
+        fetch(stopUrl, { method: 'POST', body: skillWindowToken, keepalive: true }).catch(() => {});
+    }
+}, { once: true });
 window.ulSkillWindowUpdate = async (selection) => {
     try {
         const response = await fetch('http://127.0.0.1:3150/skill-window-plan', {
@@ -1356,22 +1365,31 @@ window.ulSkillWindowUpdate = async (selection) => {
         window.setLauncherDataError(error.message);
     }
 };
-window.ulSkillWindowRun = async () => {
+let pendingCommand = null;
+window.ulSkillWindowAck = status => {
+    if (!pendingCommand || (pendingCommand === 'stop' && !['error', 'stopped'].includes(status))) return;
+    pendingCommand = null;
+    const button = document.getElementById('launcherRun');
+    if (button) button.disabled = false;
+};
+async function sendSkillCommand(command, url) {
+    if (pendingCommand) return;
+    pendingCommand = command;
+    const button = document.getElementById('launcherRun');
+    if (button) {
+        button.disabled = true;
+        button.textContent = command === 'stop' ? 'Stopping…' : 'Starting…';
+    }
     try {
-        const response = await fetch('http://127.0.0.1:3150/rerun-skill-simulation', { method: 'POST' });
-        if (!response.ok) throw new Error('UmaLauncher could not start the simulation');
+        const response = await fetch(url, { method: 'POST', body: skillWindowToken });
+        if (!response.ok) throw new Error('UmaLauncher could not ' + command + ' the simulation');
     } catch (error) {
+        window.ulSkillWindowAck('error');
         window.setLauncherStatus('error', error.message);
     }
-};
-window.ulSkillWindowStop = async () => {
-    try {
-        const response = await fetch('http://127.0.0.1:3150/stop-skill-simulation', { method: 'POST' });
-        if (!response.ok) throw new Error('UmaLauncher could not stop the simulation');
-    } catch (error) {
-        window.setLauncherStatus('error', error.message);
-    }
-};
+}
+window.ulSkillWindowRun = () => sendSkillCommand('start', 'http://127.0.0.1:3150/rerun-skill-simulation');
+window.ulSkillWindowStop = () => sendSkillCommand('stop', stopUrl);
 window.send_screen_rect = function() {
     const rect = {x: screenX, y: screenY, width: outerWidth, height: outerHeight};
     const serialized = JSON.stringify(rect);
@@ -1389,12 +1407,28 @@ setTimeout(window.send_screen_rect, 2000);
 SKILL_WINDOW_SELECTION_JS = """
 if (!['getLauncherSelection', 'updateLauncherRating', 'loadLauncherData']
     .every(name => typeof window[name] === 'function')) return null;
-const selection = window.getLauncherSelection(arguments[0], arguments[1], null,
-    {racePools: true, raceScenarios: true, publishedProfiles: true, fixedSeasonPools: true});
+// The game may switch running styles during training. Use the trainee's style
+// only to initialize the window, so a packet cannot invalidate a running or
+// completed Ace evaluation. The visualizer still applies user overrides.
+const [careerId, traineeStyle] = arguments;
+if (window.ulSkillStyleDefault?.careerId !== careerId) {
+    window.ulSkillStyleDefault = {careerId, style: traineeStyle};
+}
+const selection = window.getLauncherSelection(careerId, window.ulSkillStyleDefault.style, null,
+    {racePools: true, raceScenarios: true, publishedProfiles: true, fixedSeasonPools: true,
+     soloSimulation: true});
 return selection && {...selection, streamProgress: typeof window.loadLauncherProgress === 'function'};
 """
 
+SKILL_WINDOW_OFFERS_JS = """
+// Initialize the Ace table without a simulation. Keep existing results and
+// live previews when the trainee's offers or prices change.
+if (arguments[1]) window.loadLauncherData(arguments[0]);
+return window.updateLauncherRating(arguments[0]);
+"""
+
 SKILL_WINDOW_STATUS_JS = """
+window.ulSkillWindowAck?.(arguments[0]);
 if (typeof window.setLauncherStatus === 'function') {
     window.setLauncherStatus(arguments[0], arguments[1] || '');
 } else {

@@ -381,8 +381,10 @@ class SkillWindowData:
             benchmarkDefinitions=benchmarks, rating=dict(current=rating, availableSp=chara['skill_point'],
                 plan=plan, learnedIds=[str(s['skill_id']) for s in chara['skill_array']]))
         if mode == 'ace':
-            # A cached visualizer without the Solo control expects full-field results.
-            simulation_mode = selection.get('simulationMode', 'full')
+            # WebDriver serializes a legacy visualizer's undefined mode as null.
+            simulation_mode = selection.get('simulationMode')
+            if simulation_mode is None:
+                simulation_mode = 'full'
             if simulation_mode not in ('solo', 'full'):
                 raise ValueError('Invalid Ace simulation mode')
             payload['simulationMode'] = snapshot['simulationMode'] = simulation_mode

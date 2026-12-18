@@ -53,6 +53,16 @@ class GameToraDOMTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+        result = subprocess.run(
+            ["node", str(ROOT / "tests/skill_window_dom.cjs"),
+             str(ROOT / "umalauncher/_assets/training_helper/index.html")],
+            input=json.dumps({"bridge": gametora_scripts.SKILL_WINDOW_BRIDGE_JS,
+                              "selection": gametora_scripts.SKILL_WINDOW_SELECTION_JS,
+                              "status": gametora_scripts.SKILL_WINDOW_STATUS_JS}),
+            text=True, capture_output=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

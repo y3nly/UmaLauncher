@@ -3,6 +3,7 @@ import functools
 import json
 import math
 import os
+import secrets
 import select
 import socket
 import subprocess
@@ -165,7 +166,6 @@ class CarrotJuicer:
         self._rect_versions = {name: 0 for name in self.WINDOW_RECT_FIELDS}
         self._event_lock = threading.RLock()
         self._close_transients_requested = False
-        self._force_next_skill_simulation = False
         self._synced_race_history_count = 0
 
         self._initialize_skill_simulation()
@@ -204,17 +204,18 @@ class CarrotJuicer:
                 extensions.on_mdb_refreshed()
 
     def _initialize_skill_simulation(self):
-        # The simulator is CPU-heavy and runs as a subprocess. Keep exactly one
-        # worker so CarrotBlender packet handling remains responsive, coalescing
-        # queued requests down to the newest payload.
+        # Only the browser thread submits work. HTTP can cancel it directly
+        # while the single simulation worker waits on the engine's stdout.
         self._skill_sim_condition = threading.Condition()
+        self._skill_window_token = None
+        self._force_next_skill_simulation = False
         self._skill_sim_pending = None
         self._skill_sim_update = None
-        self._skill_window_selection = None
+        self._skill_window_selection_key = None
+        self._skill_window_first_ace = True
         self._skill_window_data_key = None
         self._skill_window_prepared = None
         self._skill_window_data_revision = None
-        self._skill_window_last_skill_key = None
         self._skill_window_requested_key = None
         self._skill_window_requested_snapshot = None
         self._skill_window_rerun_requested = False
@@ -256,12 +257,20 @@ class CarrotJuicer:
     def _take_skill_data_completion(self):
         return self._skill_data_worker.take()
 
+    def _skill_sim_busy_locked(self):
+        return (
+            self._skill_sim_pending is not None
+            or self._skill_sim_update is not None
+            or self._skill_sim_active_generation == self._skill_sim_generation
+        )
+
     def _queue_skill_simulation(self, payload, skill_data_path):
-        """Queue a complete evaluation without interrupting an active run."""
+        """Admit one run, including when Stop arrives during a browser command."""
         request_key = self._skill_simulation_key(payload)
         with self._skill_sim_condition:
+            if self._skill_sim_stop or self._skill_sim_cancel_requested or self._skill_sim_busy_locked():
+                return None
             self._skill_sim_generation += 1
-            self._skill_sim_update = None
             generation = self._skill_sim_generation
             self._skill_sim_pending = (generation, request_key, payload, skill_data_path)
             self._skill_sim_condition.notify()
@@ -296,6 +305,10 @@ class CarrotJuicer:
                         continue
 
                 start = time.monotonic()
+                logger.debug(
+                    f"Starting skill simulation {generation}: {len(payload['unacquiredSkillIds'])} "
+                    f"candidates, {payload['iterations']} runs, {payload.get('simulationMode', 'full')}"
+                )
                 result = self.run_simulation(
                     util.get_asset("_assets/globalsim/race_engine_rs_v2.exe"),
                     payload,
@@ -305,10 +318,11 @@ class CarrotJuicer:
                         self._publish_skill_progress, generation, request_key
                     ),
                 )
-                logger.debug(
-                    f"Skill simulation: {len(payload['unacquiredSkillIds'])} candidates, "
-                    f"{time.monotonic() - start:.3f}s, seed {result.get('seedBase')}"
-                )
+                outcome = "finished computing" if result else "failed"
+                if self._skill_sim_stop or generation != self._skill_sim_generation:
+                    outcome = "cancelled"
+                seed = f", seed {result['seedBase']}" if "seedBase" in result else ""
+                logger.debug(f"Skill simulation {generation} {outcome} in {time.monotonic() - start:.3f}s{seed}")
             except Exception:
                 logger.error(f"Unexpected skill simulation failure:\n{traceback.format_exc()}")
                 result = {}
@@ -320,7 +334,7 @@ class CarrotJuicer:
 
     def _skill_window_state_key(self):
         chara_info = (self.last_helper_data or {}).get("chara_info")
-        # Ratings update cheaply; only new skill/hint identities trigger Ace.
+        # Refresh offers, costs and ratings independently of the Ace simulation.
         return skill_planner.trainee_key(chara_info, self.skill_data) if chara_info else None
 
     def _take_skill_simulation_update(self):
@@ -347,23 +361,76 @@ class CarrotJuicer:
                 )
         elif results:
             snapshot = dict(submitted, results=results, runGeneration=generation)
-            return self.skill_browser.execute_script(
+            imported = self.skill_browser.execute_script(
                 "return window.loadLauncherData(arguments[0]);", snapshot
             )
+            if imported:
+                logger.debug(
+                    f"Visualizer accepted skill simulation {generation} "
+                    f"({len(results.get('candidates', {}))} candidates, {selection['style']})"
+                )
+            else:
+                logger.warning(
+                    f"Visualizer did not accept skill simulation {generation}. "
+                    f"Submitted {submitted['meta']['cmId']}/{submitted['baseSetting']['umaStatus']['style']} "
+                    f"v{submitted['selectionVersion']}, current {selection['mode']} "
+                    f"{selection['cmId']}/{selection['style']} v{selection['version']}, "
+                    f"same page={submitted['pageId'] == selection['pageId']}"
+                )
+            return imported
         elif not self._skill_window_rerun_requested:
             self.set_skill_window_sim_status("error", "Simulation failed; click Run to retry")
         return False
 
-    def request_skill_simulation_rerun(self):
-        """Request an evaluation of the selected CM and running style."""
+    def request_skill_simulation_rerun(self, token):
+        """Ignore duplicate Run clicks and requests from a previous window."""
         with self._skill_sim_condition:
+            if not token or token != self._skill_window_token or self._skill_sim_stop:
+                return False
+            if self._skill_sim_cancel_requested:
+                return False
+            self._refresh_skill_window = True
+            if (self._force_next_skill_simulation or self._skill_window_rerun_requested
+                    or self._skill_sim_busy_locked()):
+                return True
             self._force_next_skill_simulation = True
-        self._refresh_skill_window = True
+            return True
 
-    def request_skill_simulation_stop(self):
-        self._skill_data_worker.cancel()
+    def request_skill_simulation_stop(self, token):
+        """Stop from the HTTP thread even if WebDriver is blocked on another window."""
         with self._skill_sim_condition:
+            if not token or token != self._skill_window_token:
+                return False
+            if self._skill_sim_cancel_requested:
+                return True
             self._skill_sim_cancel_requested = True
+            self._invalidate_skill_simulation_locked()
+            self._force_next_skill_simulation = False
+            self._skill_window_rerun_requested = False
+            self._skill_data_worker.cancel()
+            return True
+
+    def _reset_skill_window(self):
+        """Retire the window's work before any potentially blocking browser cleanup."""
+        with self._skill_sim_condition:
+            self._skill_window_token = None
+            self._invalidate_skill_simulation_locked()
+            self._clear_skill_requests_locked()
+            self._skill_window_selection_key = None
+            self._skill_window_first_ace = True
+            self._skill_window_last_state_key = None
+
+    def _clear_skill_requests_locked(self):
+        self._skill_data_worker.cancel()
+        self._skill_window_requested_key = None
+        self._skill_window_requested_snapshot = None
+        self._skill_window_data_key = None
+        self._skill_window_data_revision = None
+        self._skill_window_prepared = None
+        self._skill_window_rerun_requested = False
+        self._force_next_skill_simulation = False
+        self._skill_sim_cancel_requested = False
+        self._refresh_skill_window = False
 
     def request_skill_window_update(self):
         """Read the new mode/selection/planner choices on the browser thread."""
@@ -374,26 +441,16 @@ class CarrotJuicer:
         return self._skill_data_worker.submit_plan(request).result()
 
     def _cancel_requested_skill_simulation(self):
-        """Cancel on the browser-owning thread, keeping the worker reusable."""
+        """Finish Stop on the browser thread, discarding any racing preparation."""
         with self._skill_sim_condition:
             if not self._skill_sim_cancel_requested:
                 return False
-            self._skill_sim_cancel_requested = False
-            self._invalidate_skill_simulation_locked()
-            self._force_next_skill_simulation = False
-            self._skill_window_requested_key = None
-            self._skill_window_requested_snapshot = None
-            self._skill_window_data_key = None
-            self._skill_window_prepared = None
-            self._skill_window_rerun_requested = False
-            self.open_skill_window = False
-        self._skill_data_worker.cancel()
+            self._clear_skill_requests_locked()
+        if self.skill_browser and not self.skill_browser.alive():
+            self._retire_auxiliary_window("skill", "skill_browser")
+            return True
         self._skill_window_last_state_key = self._skill_window_state_key()
-        chara = (self.last_helper_data or {}).get("chara_info")
-        self._skill_window_last_skill_key = skill_simulation.skill_change_key(chara) if chara else None
         self.set_skill_window_sim_status("stopped", "Stopped")
-        if self.skill_browser:
-            self.skill_browser.execute_script("if (window.setLauncherPlanning) window.setLauncherPlanning(false);")
         return True
 
     def _stop_skill_simulation_worker(self):
@@ -741,25 +798,13 @@ class CarrotJuicer:
             self.threader.settings["browser_pair"] = self.browser_pair
 
     def end_training(self):
+        self.open_skill_window = False
+        self._reset_skill_window()
         if self.training_tracker:
             self.training_tracker = None
         self.open_event_window = False
         self.close_active_event_drawer()
         self._close_transients_requested = False
-
-        with self._skill_sim_condition:
-            # Let the active evaluation finish when the career window closes.
-            # Only Stop or shutdown cancels it.
-            self._skill_window_selection = None
-            self._skill_window_data_key = None
-            self._skill_window_prepared = None
-            self._skill_window_data_revision = None
-            self._skill_window_last_skill_key = None
-            self._skill_window_requested_key = None
-            self._skill_window_requested_snapshot = None
-            self._skill_window_rerun_requested = False
-            self._force_next_skill_simulation = False
-            self._skill_sim_cancel_requested = False
 
         skill_browser = self.skill_browser
         self.skill_browser = None
@@ -1808,10 +1853,20 @@ class CarrotJuicer:
         except Exception:
             logger.error(f"Could not update the Bashin skill window:\n{traceback.format_exc()}")
             self._skill_window_rerun_requested = False
-            if self.skill_browser and self.skill_browser.alive():
+            if self.skill_browser and not self.skill_browser.alive():
+                self._retire_auxiliary_window("skill", "skill_browser")
+            elif self.skill_browser:
                 self.set_skill_window_sim_status(
                     "error", "Skill data or Bashin visualizer unavailable; click Run to retry"
                 )
+        finally:
+            if allow_reopen:
+                self.open_skill_window = False
+                try:
+                    if self.browser and self.browser.alive():
+                        self.browser.execute_script("window.skill_window_opened?.();")
+                except Exception:
+                    logger.debug("Could not acknowledge the Skills window request")
 
     def _update_bashin_skill_window(self, simulation_update, data_completion, allow_reopen=True):
         if self.should_stop:
@@ -1825,6 +1880,7 @@ class CarrotJuicer:
         if opened:
             if not allow_reopen:
                 return
+            self._skill_window_token = secrets.token_hex(16)
             self.skill_browser = horsium.BrowserWindow(
                 os.environ.get(
                     "UMALAUNCHER_SKILL_VISUALIZER_URL",
@@ -1832,26 +1888,29 @@ class CarrotJuicer:
                 ),
                 self.threader,
                 rect=self.threader.settings["skills_position"],
-                run_at_launch=setup_skill_window,
+                run_at_launch=functools.partial(setup_skill_window, token=self._skill_window_token),
                 allow_auto_recovery=False,
             )
         elif allow_reopen:
             self.skill_browser.focus()
 
-        if self.active_helper_mode == self.HELPER_UI_LEGACY and self.browser and self.browser.alive():
-            self.browser.execute_script("window.skill_window_opened();")
         if not chara:
+            with self._skill_sim_condition:
+                self._force_next_skill_simulation = False
+                self._skill_window_rerun_requested = False
             self.set_skill_window_sim_status("waiting", "Waiting for trainee data")
             return
 
         # Check readiness and read the selection in the same page context:
         # a refresh between separate commands can discard the initialized bridge.
+        career_id = skill_simulation.career_id(chara)
+
         def _read_selection(browser):
             if not browser.alive():
                 return {"_closed": True}
             return browser.execute_script(
                 gt_scripts.SKILL_WINDOW_SELECTION_JS,
-                skill_simulation.career_id(chara),
+                career_id,
                 skill_simulation.STYLES[chara["race_running_style"] - 1],
             )
 
@@ -1863,28 +1922,25 @@ class CarrotJuicer:
         if mode not in ("ace", "rating") or selection["style"] not in skill_simulation.STYLES:
             raise ValueError("Invalid skill window selection")
 
+        # Consume the one automatic start when Ace first opens in this window.
+        # Stop, selection changes and preparation failures must not rearm it.
+        selection_key = (career_id, selection["pageId"], selection["version"],
+                         mode, selection["cmId"], selection["style"], selection.get("simulationMode"))
         with self._skill_sim_condition:
+            if self._skill_sim_cancel_requested:
+                return
             force = self._force_next_skill_simulation
             self._force_next_skill_simulation = False
+            if force or selection_key != self._skill_window_selection_key:
+                self._skill_window_rerun_requested = mode == "ace" and (
+                    force or (self._skill_window_first_ace and not selection.get("pending"))
+                )
+                if mode == "ace":
+                    self._skill_window_first_ace = False
+            self._skill_window_selection_key = selection_key
 
-        skill_key = skill_simulation.skill_change_key(chara)
         state_key = self._skill_window_state_key()
-        previous_selection = self._skill_window_selection or {}
-        entered_ace = mode == "ace" and (
-            previous_selection.get("mode") != "ace"
-            or previous_selection.get("pageId") != selection["pageId"]
-        )
-        changed_skills = skill_key != self._skill_window_last_skill_key
-        self._skill_window_last_skill_key = skill_key
         self._skill_window_last_state_key = state_key
-        self._skill_window_selection = selection
-
-        if mode != "ace":
-            self._skill_window_rerun_requested = False
-        elif force or opened or entered_ace or (changed_skills and not selection["pending"]):
-            self._skill_window_rerun_requested = True
-        elif selection["pending"] and selection["version"] != previous_selection.get("version"):
-            self._skill_window_rerun_requested = False
 
         imported_result = simulation_update is not None and self._show_skill_simulation_update(
             simulation_update, selection
@@ -1921,13 +1977,26 @@ class CarrotJuicer:
             if error:
                 self._skill_window_rerun_requested = False
                 self.skill_browser.execute_script("window.setLauncherDataError(arguments[0]);", error)
+                self.set_skill_window_sim_status("error", error)
             else:
                 self._skill_window_prepared = prepared
                 snapshot = prepared["snapshot"]
                 if mode != "ace":
                     self.skill_browser.execute_script("return window.loadLauncherData(arguments[0]);", snapshot)
                 else:
-                    self.skill_browser.execute_script("window.updateLauncherRating(arguments[0]);", snapshot)
+                    # Progress and final results redraw the entire table. Keep the
+                    # live offers and costs, but never change the running race inputs.
+                    submitted = self._skill_window_requested_snapshot
+                    if (submitted and submitted["pageId"] == selection["pageId"]
+                            and submitted["selectionVersion"] == snapshot["selectionVersion"]
+                            and submitted["careerId"] == snapshot["careerId"]
+                            and submitted["meta"]["cmId"] == snapshot["meta"]["cmId"]
+                            and submitted["baseSetting"]["umaStatus"]["style"] == selection["style"]):
+                        submitted["skills"] = snapshot["skills"]
+                    with self._skill_sim_condition:
+                        show_offers = not (selection.get("hasData") or imported_result
+                                           or self._skill_sim_busy_locked())
+                    self.skill_browser.execute_script(gt_scripts.SKILL_WINDOW_OFFERS_JS, snapshot, show_offers)
         elif imported_result and self._skill_window_prepared and mode == "ace":
             self.skill_browser.execute_script(
                 "window.updateLauncherRating(arguments[0]);",
@@ -1935,11 +2004,9 @@ class CarrotJuicer:
             )
 
         with self._skill_sim_condition:
-            running = (
-                self._skill_sim_pending is not None
-                or self._skill_sim_update is not None
-                or self._skill_sim_active_generation == self._skill_sim_generation
-            )
+            if self._skill_sim_cancel_requested:
+                return
+            running = self._skill_sim_busy_locked()
         if not running and self._skill_window_rerun_requested and self._skill_window_prepared:
             prepared = self._skill_window_prepared
             self._skill_window_requested_snapshot = dict(prepared["snapshot"], pageId=selection["pageId"])
@@ -1949,6 +2016,8 @@ class CarrotJuicer:
             self._skill_window_requested_key = self._queue_skill_simulation(
                 payload, prepared["skillDataPath"]
             )
+            if self._skill_window_requested_key is None:
+                return
             self._skill_window_rerun_requested = False
             running = True
         if running or self._skill_window_rerun_requested:
@@ -2136,9 +2205,7 @@ class CarrotJuicer:
         if name == "events":
             self.open_event_window = False
         elif name == "skill":
-            self._refresh_skill_window = False
-            self._skill_window_rerun_requested = False
-            self._force_next_skill_simulation = False
+            self._reset_skill_window()
         rect_callback = self._prepare_async_rect_capture(name, win)
         self._flush_window_rect(name)
         win.quit(rect_callback=rect_callback)
@@ -2234,7 +2301,6 @@ class CarrotJuicer:
                     or self._skill_window_last_state_key != self._skill_window_state_key()
                 )
             ):
-                self.open_skill_window = False
                 self._refresh_skill_window = False
                 self.update_skill_window(
                     simulation_update=simulation_update,
@@ -2475,8 +2541,8 @@ def setup_helper_page(browser: horsium.BrowserWindow):
     gametora_close_ad_banner(browser)
 
 
-def setup_skill_window(browser: horsium.BrowserWindow):
-    browser.execute_script(gt_scripts.SKILL_WINDOW_BRIDGE_JS)
+def setup_skill_window(browser: horsium.BrowserWindow, token):
+    browser.execute_script(gt_scripts.SKILL_WINDOW_BRIDGE_JS, token)
 
 
 def setup_schedule_window(browser: horsium.BrowserWindow):

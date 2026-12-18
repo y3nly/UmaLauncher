@@ -2650,7 +2650,23 @@
         }
       }
 
-      skillsButton.addEventListener("click", () => postLocal("/open-skill-window"));
+      let skillOpenTimer = null;
+      window.skill_window_opened = function () {
+        window.clearTimeout(skillOpenTimer);
+        skillOpenTimer = null;
+        skillsButton.disabled = false;
+        skillsButton.removeAttribute("aria-busy");
+        skillsButton.textContent = "Skills";
+      };
+      skillsButton.addEventListener("click", async () => {
+        if (skillOpenTimer !== null) return;
+        skillsButton.disabled = true;
+        skillsButton.setAttribute("aria-busy", "true");
+        skillsButton.textContent = "Opening…";
+        skillOpenTimer = window.setTimeout(window.skill_window_opened, 30000);
+        const response = await postLocal("/open-skill-window");
+        if (!response?.ok) window.skill_window_opened();
+      });
       eventsButton.addEventListener("click", openEventWindow);
       scheduleButton.addEventListener("click", () => postLocal("/open-schedule-window"));
       topmostToggle.addEventListener("change", () => {

@@ -92,8 +92,7 @@ class TeamTrialsTests(unittest.TestCase):
                 self.assertNotIn('simulationMode', output['snapshot'])
                 request['selection'].update(mode='ace')
                 for choice in (None, 'solo', 'full'):
-                    if choice:
-                        request['selection']['simulationMode'] = choice
+                    request['selection']['simulationMode'] = choice
                     ace = worker.prepare(request)
                     for data in (ace['snapshot'], ace['payload']):
                         self.assertEqual(data['simulationMode'], choice or 'full')

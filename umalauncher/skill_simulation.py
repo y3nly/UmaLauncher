@@ -170,14 +170,6 @@ def career_id(chara):
     return f"{chara['start_time']}:{chara['card_id']}"
 
 
-def skill_change_key(chara):
-    # Only skill/hint identities trigger evaluations, not levels or array order.
-    learned = sorted({entry["skill_id"] for entry in chara["skill_array"]})
-    hints = sorted({(entry["group_id"], entry["rarity"])
-                    for entry in chara["skill_tips_array"]})
-    return fingerprint([career_id(chara), learned, hints])
-
-
 def build_evaluation(chara, available, cm, course, style, metadata, prerequisites):
     """Actual Ace inputs and display rows; prerequisite effects never enter the baseline."""
     if style not in STYLES:

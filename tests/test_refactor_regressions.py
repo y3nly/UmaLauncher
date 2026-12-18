@@ -550,12 +550,16 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
         cj.should_stop = False
         cj.last_helper_data = {"chara_info": {"race_running_style": 1}}
         cj.threader = SimpleNamespace(settings={"skills_position": [0, 0, 800, 600]})
+        cj._initialize_skill_simulation()
         cj.active_helper_mode = cj.HELPER_UI_MODERN
         cj.browser = None
         cj.open_skill_window = False
         cj._refresh_skill_window = False
         cj._skill_window_rerun_requested = True
-        cj._force_next_skill_simulation = False
+        cj._skill_sim_process = Mock()
+        cj._skill_sim_process.poll.return_value = None
+        cj._skill_sim_pending = (1, "key", {}, "path")
+        cj._skill_sim_update = (1, "key", {})
         closed_skill = Mock()
         closed_skill.alive.return_value = False
         closed_skill.get_last_window_rect.return_value = None
@@ -569,6 +573,10 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
             cj.update_skill_window(allow_reopen=False)
         ctor.assert_not_called()
         self.assertIsNone(cj.skill_browser)
+        self.assertIsNone(cj._skill_sim_pending)
+        self.assertIsNone(cj._skill_sim_update)
+        self.assertFalse(cj._skill_window_rerun_requested)
+        cj._skill_sim_process.terminate.assert_called_once()
         closed_skill.quit.assert_called_once()
 
 
