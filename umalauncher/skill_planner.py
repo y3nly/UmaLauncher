@@ -93,7 +93,7 @@ def current_rating(chara, catalog):
 def trainee_key(chara, available):
     fields = {k: v for k, v in chara.items() if k.startswith('proper_') or k in (
         'start_time', 'card_id', 'talent_level', 'speed', 'stamina', 'power', 'guts',
-        'wiz', 'skill_point', 'race_running_style')}
+        'wiz', 'skill_point', 'race_running_style', 'fans', 'win_count')}
     fields['skills'] = sorted((s['skill_id'], s['level']) for s in chara['skill_array'])
     fields['hints'] = sorted((s['group_id'], s['rarity'], s.get('level', 0)) for s in chara['skill_tips_array'])
     return sim.fingerprint([fields, available])
@@ -381,6 +381,11 @@ class SkillWindowData:
             benchmarkDefinitions=benchmarks, rating=dict(current=rating, availableSp=chara['skill_point'],
                 plan=plan, learnedIds=[str(s['skill_id']) for s in chara['skill_array']]))
         if mode == 'ace':
+            # A cached visualizer without the Solo control expects full-field results.
+            simulation_mode = selection.get('simulationMode', 'full')
+            if simulation_mode not in ('solo', 'full'):
+                raise ValueError('Invalid Ace simulation mode')
+            payload['simulationMode'] = snapshot['simulationMode'] = simulation_mode
             snapshot['meta']['effectivenessThresholdSeconds'] = payload['effectivenessThresholdSeconds']
             if 'racePool' in payload:
                 snapshot['racePool'] = payload['racePool']

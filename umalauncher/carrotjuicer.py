@@ -10,7 +10,6 @@ import tempfile
 import threading
 import time
 import traceback
-from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime
 
@@ -26,6 +25,7 @@ import helper_theme
 import horsium
 import mdb
 import runtime_extensions
+import skill_globalsim
 import skill_planner
 import skill_simulation
 import training_tracker
@@ -297,7 +297,7 @@ class CarrotJuicer:
 
                 start = time.monotonic()
                 result = self.run_simulation(
-                    util.get_asset("_assets/umasim-cli.exe"),
+                    util.get_asset("_assets/globalsim/race_engine_rs_v2.exe"),
                     payload,
                     expected_generation=generation,
                     skill_data_path=snapshot_path,
@@ -1886,6 +1886,8 @@ class CarrotJuicer:
         data_selection = {
             key: selection[key] for key in ("cmId", "style", "mode", "pageId", "version", "choices")
         }
+        if mode == "ace":
+            data_selection["simulationMode"] = selection.get("simulationMode", "full")
         data_identity = {
             k: v
             for k, v in data_selection.items()
@@ -1947,14 +1949,10 @@ class CarrotJuicer:
             self.set_skill_window_sim_status("done")
 
     def run_simulation(self, exe_path, payload, expected_generation=None, skill_data_path=None, on_progress=None):
-        command = [exe_path, json.dumps(payload)]
-        environment = os.environ.copy()
-        if skill_data_path is not None:
-            environment["UMASIM_SKILL_DATA_PATH"] = skill_data_path
         condition = getattr(self, "_skill_sim_condition", None)
         process = None
-        try:
-            with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as diagnostics:
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as diagnostics:
+            try:
                 with condition or nullcontext():
                     if condition and (
                         self._skill_sim_stop
@@ -1962,64 +1960,38 @@ class CarrotJuicer:
                     ):
                         return {}
                     process = subprocess.Popen(
-                        command,
-                        stdout=subprocess.PIPE,
-                        stderr=diagnostics,
-                        text=True,
-                        encoding="utf-8",
-                        env=environment,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        [exe_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics,
+                        text=True, encoding="utf-8", env=dict(os.environ, GLOBALSIM_OUTPUT="json"),
+                        # A below-normal worker can starve for minutes under load.
+                        # Limit CPU use with the batch thread cap instead.
+                        creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                       | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)),
                     )
                     if condition:
                         self._skill_sim_process = process
 
-                result = None
-                with process.stdout:
-                    for line in process.stdout:
-                        if not line.strip():
-                            continue
-                        message = json.loads(line)
-                        if not isinstance(message, dict) or result is not None:
-                            raise ValueError("unexpected simulator output")
-                        if message.get("type") == "progress":
-                            if on_progress:
-                                on_progress(message)
-                        elif "baselineStats" in message and "candidates" in message:
-                            result = message
-                        else:
-                            raise ValueError("unrecognized simulator response")
-
-                process.wait()
-                if expected_generation is not None:
-                    with condition:
-                        if self._skill_sim_stop or expected_generation != self._skill_sim_generation:
-                            return {}
-                diagnostics.seek(0)
-                counts = Counter(line.rstrip() for line in diagnostics)
-                summary = "\n".join(
-                    f"{line} ({count} occurrences)" if count > 1 else line
-                    for line, count in counts.items()
-                )
-                if process.returncode or result is None:
-                    logger.error(
-                        f"Simulation failed (exit code {process.returncode}): {summary or 'missing final result'}"
+                with process.stdin, process.stdout:
+                    result = skill_globalsim.evaluate(
+                        process, os.path.dirname(exe_path), payload, skill_data_path, on_progress
                     )
-                    return {}
-                if summary:
-                    logger.debug(f"Sim Output: {summary}")
+                if process.wait():
+                    raise ValueError(f"GlobalSim exited with code {process.returncode}")
                 return result
-        except (ValueError, OSError) as exc:
-            if expected_generation is None or expected_generation == self._skill_sim_generation:
-                logger.error(f"Could not read simulator output: {exc}")
-            return {}
-        finally:
-            if process is not None and process.poll() is None:
-                process.kill()
-                process.wait()
-            if condition:
-                with condition:
-                    if self._skill_sim_process is process:
-                        self._skill_sim_process = None
+            except (ValueError, OSError, KeyError) as exc:
+                if expected_generation is None or (
+                    not self._skill_sim_stop and expected_generation == self._skill_sim_generation
+                ):
+                    diagnostics.seek(0)
+                    logger.error(f"GlobalSim evaluation failed: {exc} {diagnostics.read(2000)}")
+                return {}
+            finally:
+                if process is not None and process.poll() is None:
+                    process.kill()
+                    process.wait()
+                if condition:
+                    with condition:
+                        if self._skill_sim_process is process:
+                            self._skill_sim_process = None
 
     def determine_event_element(self, event_titles):
         return self.determine_event_element_with_executor(
