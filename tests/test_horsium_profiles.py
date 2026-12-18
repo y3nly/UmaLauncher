@@ -42,7 +42,6 @@ class _FakeDriver:
         self.service = service
         self.options = options
         self.fail_cdp = fail_cdp
-        self.webextension = Mock()
         self.cdp_calls = []
         self.get_calls = []
         self.quit_calls = 0
@@ -309,6 +308,31 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
         self.assertIsNone(result)
         bw._retire_driver.assert_called_once()
         bw.ensure_tab_open.assert_called_once()
+
+    def test_frame_recovery_does_not_immediately_retry_a_stalled_frame(self):
+        cj = carrotjuicer.CarrotJuicer.__new__(carrotjuicer.CarrotJuicer)
+        cj.browser = Mock(gametora_frame_ready=True, _gametora_frame_retry_after=0)
+        cj.helper_url = "https://gametora.com/umamusume/training-event-helper"
+        cj.browser.execute_script_in_frame.return_value = None
+        self.assertFalse(cj.ensure_modern_event_frame())
+        self.assertFalse(cj.ensure_modern_event_frame())
+        cj.browser.execute_script_in_frame.assert_called_once()
+        cj.browser.run_in_frame.assert_not_called()
+        cj.browser._gametora_frame_retry_after = 0
+        cj.browser.run_in_frame.return_value = None
+        self.assertFalse(cj.ensure_modern_event_frame())
+        self.assertFalse(cj.browser.gametora_frame_ready)
+
+    def test_frame_restore_is_not_repeated_if_the_transport_is_frozen(self):
+        bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        driver = bw.driver = Mock()
+        driver.command_executor.client_config.timeout = 10
+        frozen = ReadTimeoutError(None, "http://localhost/execute", "driver frozen")
+        driver.switch_to.default_content.side_effect = [None, frozen]
+        with self.assertRaises(ReadTimeoutError):
+            bw.run_frame_operation("gametora-event-frame", Mock(side_effect=frozen), timeout=1)
+        self.assertEqual(driver.switch_to.default_content.call_count, 2)
+        self.assertEqual(driver.command_executor.client_config.timeout, 10)
 
     def test_automatic_recovery_budget_resets_after_healthy_run_and_after_cooldown(self):
         helper_url = "http://127.0.0.1:3150/training-helper"

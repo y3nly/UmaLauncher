@@ -1056,6 +1056,14 @@ class CarrotJuicer:
                 )
                 if healthy:
                     return True
+                if healthy is None:
+                    # ensure_focus already replaced or retired the stalled driver.
+                    # Don't block the new session on the same frame immediately.
+                    self.browser.gametora_frame_ready = False
+                    self.browser._gametora_frame_retry_after = (
+                        time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
+                    )
+                    return False
             except horsium.FrameOperationTimeoutError:
                 self.browser.gametora_frame_ready = False
                 self.browser._gametora_frame_retry_after = (
@@ -2386,13 +2394,16 @@ def setup_gametora_event_frame(browser, gametora_url, timeout=8):
 
         gametora_remove_cookies_banner(driver)
         gametora_close_ad_banner(driver, is_training_helper=True)
+        return True
 
     browser.gametora_frame_ready = False
-    browser.run_in_frame(
+    configured = browser.run_in_frame(
         CarrotJuicer.GAMETORA_EVENT_FRAME_ID,
         configure_driver,
         timeout=max(1, timeout),
     )
+    if not configured:
+        raise horsium.FrameOperationTimeoutError("GameTora configuration interrupted by browser recovery")
     browser.gametora_frame_ready = True
 
 

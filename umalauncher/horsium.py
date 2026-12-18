@@ -5,7 +5,6 @@
 # Interacting with the browser will be done through this class.
 import json
 import os
-import shutil
 import socket
 import traceback
 import time
@@ -109,7 +108,6 @@ def firefox_setup(helper_url, settings):
     
     browser = FirefoxWebDriver(service=firefox_service, options=options)
     try:
-        browser.install_addon(util.get_asset("_assets/local_artwork_filter"), temporary=True)
         browser.get(helper_url)
     except Exception:
         browser.quit()
@@ -410,8 +408,6 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
     service.creation_flags = CREATE_NO_WINDOW
     options = options_class()
     set_browser_version(options, settings)
-    options.enable_bidi = True
-    options.enable_webextensions = True
 
     options.page_load_strategy = 'eager'
 
@@ -430,14 +426,6 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
     browser = None
     try:
         _clear_chromium_crash_flag(per_port_profile)
-        # Chromium writes indexed rules beside the manifest; isolate them per profile.
-        artwork_filter = os.path.join(per_port_profile, "local_artwork_filter")
-        os.makedirs(artwork_filter, exist_ok=True)
-        for filename in ("manifest.json", "rules.json"):
-            shutil.copyfile(
-                util.get_asset(f"_assets/local_artwork_filter/{filename}"),
-                os.path.join(artwork_filter, filename),
-            )
 
         options.add_argument(f"--user-data-dir={per_port_profile}")
         options.add_argument(f"--remote-debugging-port={port}")
@@ -447,7 +435,7 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         options.add_argument("--hide-crash-restore-bubble")
 
         if not settings['enable_browser_override']:
-            options.add_argument("--app=about:blank")
+            options.add_argument("--app=" + helper_url)
 
         browser = driver_class(service=service, options=options)
         service_pid = getattr(getattr(service, "process", None), "pid", None)
@@ -571,14 +559,14 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         blocked_urls.extend(get_bundled_blocklist())
         blocked_urls = list(dict.fromkeys(blocked_urls))
 
-        browser.webextension.install(path=artwork_filter)
         browser.execute_cdp_cmd("Network.enable", {})
         browser.execute_cdp_cmd(
             "Network.setBlockedURLs",
             {"urls": blocked_urls}
         )
 
-        browser.get(helper_url)
+        if settings['enable_browser_override']:
+            browser.get(helper_url)
 
         # Browser startup, CDP configuration, and an explicit initial navigation
         # can legitimately take longer than an ordinary runtime command. Apply the
@@ -1290,6 +1278,7 @@ class BrowserWindow:
             ):
                 return False
 
+        restore_frame = True
         try:
             WebDriverWait(driver, timeout, poll_frequency=0.1).until(
                 switch_when_available
@@ -1299,7 +1288,12 @@ class BrowserWindow:
             # A stalled third-party iframe (e.g. GameTora) can time out even
             # while the local Modern helper page stays responsive. Probe the
             # top-level page so ensure_focus does not tear down a healthy window.
-            top_level_healthy = False
+            # A frozen session already used the command timeout. Bound the
+            # recovery probe and don't repeat a failed restore in finally.
+            restore_frame = False
+            config = driver.command_executor.client_config
+            original_timeout = config.timeout
+            config.timeout = 2.0
             try:
                 driver.switch_to.default_content()
                 page_state = driver.execute_script(self.PAGE_SENTINEL_SCRIPT)
@@ -1310,6 +1304,8 @@ class BrowserWindow:
                 )
             except Exception:
                 top_level_healthy = False
+            finally:
+                config.timeout = original_timeout
             if top_level_healthy:
                 raise FrameOperationTimeoutError(
                     f"Frame operation timed out in {frame_reference!r} "
@@ -1320,13 +1316,14 @@ class BrowserWindow:
             # Do not let a successful or failing iframe operation leak its
             # browsing context into the next dashboard command, and do not
             # mask the original error if the browser has already disconnected.
-            try:
-                driver.switch_to.default_content()
-            except Exception:
-                logger.debug(
-                    "Could not restore top-level frame context:\n"
-                    f"{traceback.format_exc()}"
-                )
+            if restore_frame:
+                try:
+                    driver.switch_to.default_content()
+                except Exception:
+                    logger.debug(
+                        "Could not restore top-level frame context:\n"
+                        f"{traceback.format_exc()}"
+                    )
 
     @ensure_focus
     def run_in_frame(self, frame_reference, operation, timeout=10):
