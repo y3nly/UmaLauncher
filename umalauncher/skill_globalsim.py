@@ -574,10 +574,13 @@ def evaluate(process, directory, payload, skill_data_path, on_progress=None):
         adaptive = _adaptive_config(payload, distance, count)
         if adaptive:
             used_adaptive = True
-        first_c = max(1, next_update - first) if streaming else min(count, 64)
+        # Adaptive candidates stop on different chunks. Keep their paired baselines
+        # aligned even when the visualizer only wants the final result.
+        stream_worker = streaming or adaptive is not None
+        first_c = max(1, next_update - first) if stream_worker else min(count, 64)
         for base, results, benchmarks in _batch_live(
             process, request, scenario_seeds, live_candidates, comparisons,
-            stream=streaming, first_chunk=first_c, chunk_size=64, adaptive=adaptive,
+            stream=stream_worker, first_chunk=first_c, chunk_size=64, adaptive=adaptive,
         ):
             times = base["finishTimeRaw"]
             if not times or any(t <= 0 or not math.isfinite(t) for t in times):

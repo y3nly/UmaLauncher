@@ -159,6 +159,9 @@ class GlobalSimTests(unittest.TestCase):
                 path = Path(tmp) / "skills.json"
                 path.write_text(json.dumps(dict.fromkeys(ids, {"rarity": 1})))
                 output = gs.evaluate(None, ASSETS, payload, path, lambda _: None)
+                payload["streamProgress"] = False
+                final_only = gs.evaluate(None, ASSETS, payload, path, self.fail)
+                self.assertEqual(final_only, output)
 
         self.assertEqual(captured[0]["adaptive"],
                          dict(enabled=True, minRuns=256, targetMargin95=0.05, distanceMeters=2000.0))
