@@ -1,0 +1,99 @@
+{
+  "_comment": "Generic opponent archetypes tuned slightly under tryhard uma.moe CM averages (no recoveries, no blocking-dependent accels). Edit stats/skills directly as future scenarios shift power levels. Stamina is auto-fitted via scripts/stamina_lookup.py.",
+  "defaultStats": {
+    "speed": 1600,
+    "power": 1200,
+    "guts": 1000,
+    "wisdom": 1000
+  },
+  "defaultAptitudes": {
+    "distance": "S",
+    "surface": "A",
+    "strategy": "A"
+  },
+  "distanceSkills": {
+    "1": [200961, 200971],
+    "2": [201031, 201041],
+    "3": [201101, 201111],
+    "4": [201171, 201181]
+  },
+  "greenSkills": {
+    "rotation": {
+      "1": 200012,
+      "2": 200022
+    },
+    "groundCondition": {
+      "1": 200152,
+      "2": 200162,
+      "3": 200162,
+      "4": 200162
+    },
+    "season": {
+      "1": 200172,
+      "2": 200182,
+      "3": 200192,
+      "4": 200202,
+      "5": 200172
+    },
+    "weather": {
+      "1": 200212,
+      "2": 200222,
+      "3": 200232,
+      "4": 200242
+    },
+    "frontSavvy": 201522
+  },
+  "universalCore": [
+    200331,
+    200361,
+    200511,
+    201611
+  ],
+  "styles": {
+    "OONIGE": {
+      "styleSkills": [202051, 201241, 201251, 201601, 200531],
+      "needsGroundworkGreens": true,
+      "accel": {
+        "cornerSpurt": [900201, 201292],
+        "finalCornerSpurt": [900201, 200552],
+        "straightSpurt": [201292]
+      }
+    },
+    "NIGE": {
+      "styleSkills": [201241, 201251, 201601, 200531],
+      "needsGroundworkGreens": true,
+      "accel": {
+        "cornerSpurt": [900201, 201292],
+        "finalCornerSpurt": [900201, 200552],
+        "straightSpurt": [201292]
+      }
+    },
+    "SEN": {
+      "styleSkills": [201311, 201321],
+      "needsGroundworkGreens": false,
+      "accel": {
+        "cornerSpurt": [201901],
+        "finalCornerSpurt": [201902, 900041],
+        "straightSpurt": [201901]
+      }
+    },
+    "SASI": {
+      "styleSkills": [201381, 201391, 201591],
+      "needsGroundworkGreens": false,
+      "accel": {
+        "cornerSpurt": [200601, 900271],
+        "finalCornerSpurt": [200601, 900271],
+        "straightSpurt": [200601]
+      }
+    },
+    "OI": {
+      "styleSkills": [201451, 201461, 201591],
+      "needsGroundworkGreens": false,
+      "accel": {
+        "cornerSpurt": [202491, 900271],
+        "finalCornerSpurt": [202491, 900271],
+        "straightSpurt": [200642, 202491]
+      }
+    }
+  }
+}

@@ -19,6 +19,7 @@ version.rc
 version_global.rc
 version_jp_steam.rc
 *.json
+!/_assets/globalsim/*.json
 *.exe_
 *.csv
 *.gz

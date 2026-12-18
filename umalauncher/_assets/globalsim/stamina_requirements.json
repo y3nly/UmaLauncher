@@ -1,0 +1,3252 @@
+{
+  "10101": {
+    "NIGE": {
+      "Firm": 820,
+      "Good": 820,
+      "Soft": 870,
+      "Heavy": 860
+    },
+    "SEN": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 540,
+      "Heavy": 530
+    },
+    "SASI": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 510,
+      "Heavy": 500
+    },
+    "OI": {
+      "Firm": 480,
+      "Good": 480,
+      "Soft": 520,
+      "Heavy": 510
+    }
+  },
+  "10102": {
+    "NIGE": {
+      "Firm": 970,
+      "Good": 970,
+      "Soft": 1030,
+      "Heavy": 1020
+    },
+    "SEN": {
+      "Firm": 650,
+      "Good": 640,
+      "Soft": 700,
+      "Heavy": 690
+    },
+    "SASI": {
+      "Firm": 610,
+      "Good": 610,
+      "Soft": 650,
+      "Heavy": 650
+    },
+    "OI": {
+      "Firm": 620,
+      "Good": 620,
+      "Soft": 670,
+      "Heavy": 660
+    }
+  },
+  "10103": {
+    "NIGE": {
+      "Firm": 1130,
+      "Good": 1130,
+      "Soft": 1200,
+      "Heavy": 1190
+    },
+    "SEN": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 880,
+      "Heavy": 870
+    },
+    "SASI": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 820,
+      "Heavy": 810
+    },
+    "OI": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 840,
+      "Heavy": 830
+    }
+  },
+  "10104": {
+    "NIGE": {
+      "Firm": 1360,
+      "Good": 1360,
+      "Soft": 1510,
+      "Heavy": 1500
+    },
+    "SEN": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1050,
+      "Heavy": 1040
+    },
+    "SASI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 980,
+      "Heavy": 970
+    },
+    "OI": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 1000,
+      "Heavy": 990
+    }
+  },
+  "10105": {
+    "NIGE": {
+      "Firm": 2070,
+      "Good": 2070,
+      "Soft": 2270,
+      "Heavy": 2250
+    },
+    "SEN": {
+      "Firm": 1580,
+      "Good": 1580,
+      "Soft": 1770,
+      "Heavy": 1750
+    },
+    "SASI": {
+      "Firm": 1370,
+      "Good": 1370,
+      "Soft": 1550,
+      "Heavy": 1530
+    },
+    "OI": {
+      "Firm": 1420,
+      "Good": 1420,
+      "Soft": 1600,
+      "Heavy": 1580
+    }
+  },
+  "10106": {
+    "NIGE": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 760,
+      "Heavy": 780
+    },
+    "SEN": {
+      "Firm": 400,
+      "Good": 410,
+      "Soft": 420,
+      "Heavy": 430
+    },
+    "SASI": {
+      "Firm": 380,
+      "Good": 380,
+      "Soft": 400,
+      "Heavy": 410
+    },
+    "OI": {
+      "Firm": 390,
+      "Good": 390,
+      "Soft": 410,
+      "Heavy": 420
+    }
+  },
+  "10107": {
+    "NIGE": {
+      "Firm": 1110,
+      "Good": 1110,
+      "Soft": 1140,
+      "Heavy": 1170
+    },
+    "SEN": {
+      "Firm": 790,
+      "Good": 790,
+      "Soft": 820,
+      "Heavy": 850
+    },
+    "SASI": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 770,
+      "Heavy": 790
+    },
+    "OI": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 790,
+      "Heavy": 810
+    }
+  },
+  "10108": {
+    "NIGE": {
+      "Firm": 1750,
+      "Good": 1750,
+      "Soft": 1840,
+      "Heavy": 1910
+    },
+    "SEN": {
+      "Firm": 1190,
+      "Good": 1190,
+      "Soft": 1260,
+      "Heavy": 1330
+    },
+    "SASI": {
+      "Firm": 1100,
+      "Good": 1100,
+      "Soft": 1140,
+      "Heavy": 1170
+    },
+    "OI": {
+      "Firm": 1130,
+      "Good": 1130,
+      "Soft": 1170,
+      "Heavy": 1200
+    }
+  },
+  "10201": {
+    "NIGE": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 740,
+      "Heavy": 740
+    },
+    "SEN": {
+      "Firm": 380,
+      "Good": 380,
+      "Soft": 410,
+      "Heavy": 410
+    },
+    "SASI": {
+      "Firm": 360,
+      "Good": 360,
+      "Soft": 390,
+      "Heavy": 390
+    },
+    "OI": {
+      "Firm": 370,
+      "Good": 370,
+      "Soft": 400,
+      "Heavy": 400
+    }
+  },
+  "10202": {
+    "NIGE": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 830,
+      "Heavy": 820
+    },
+    "SEN": {
+      "Firm": 470,
+      "Good": 460,
+      "Soft": 510,
+      "Heavy": 500
+    },
+    "SASI": {
+      "Firm": 440,
+      "Good": 440,
+      "Soft": 480,
+      "Heavy": 480
+    },
+    "OI": {
+      "Firm": 450,
+      "Good": 450,
+      "Soft": 490,
+      "Heavy": 490
+    }
+  },
+  "10203": {
+    "NIGE": {
+      "Firm": 1090,
+      "Good": 1090,
+      "Soft": 1160,
+      "Heavy": 1150
+    },
+    "SEN": {
+      "Firm": 830,
+      "Good": 830,
+      "Soft": 890,
+      "Heavy": 890
+    },
+    "SASI": {
+      "Firm": 770,
+      "Good": 770,
+      "Soft": 830,
+      "Heavy": 820
+    },
+    "OI": {
+      "Firm": 790,
+      "Good": 790,
+      "Soft": 850,
+      "Heavy": 840
+    }
+  },
+  "10204": {
+    "NIGE": {
+      "Firm": 1280,
+      "Good": 1280,
+      "Soft": 1430,
+      "Heavy": 1410
+    },
+    "SEN": {
+      "Firm": 950,
+      "Good": 950,
+      "Soft": 1030,
+      "Heavy": 1020
+    },
+    "SASI": {
+      "Firm": 890,
+      "Good": 890,
+      "Soft": 950,
+      "Heavy": 950
+    },
+    "OI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 970,
+      "Heavy": 960
+    }
+  },
+  "10205": {
+    "NIGE": {
+      "Firm": 1930,
+      "Good": 1920,
+      "Soft": 2110,
+      "Heavy": 2090
+    },
+    "SEN": {
+      "Firm": 1460,
+      "Good": 1460,
+      "Soft": 1650,
+      "Heavy": 1630
+    },
+    "SASI": {
+      "Firm": 1240,
+      "Good": 1240,
+      "Soft": 1410,
+      "Heavy": 1390
+    },
+    "OI": {
+      "Firm": 1290,
+      "Good": 1280,
+      "Soft": 1460,
+      "Heavy": 1440
+    }
+  },
+  "10206": {
+    "NIGE": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 760,
+      "Heavy": 780
+    },
+    "SEN": {
+      "Firm": 400,
+      "Good": 400,
+      "Soft": 420,
+      "Heavy": 440
+    },
+    "SASI": {
+      "Firm": 380,
+      "Good": 380,
+      "Soft": 400,
+      "Heavy": 410
+    },
+    "OI": {
+      "Firm": 390,
+      "Good": 390,
+      "Soft": 410,
+      "Heavy": 420
+    }
+  },
+  "10207": {
+    "NIGE": {
+      "Firm": 970,
+      "Good": 970,
+      "Soft": 1000,
+      "Heavy": 1030
+    },
+    "SEN": {
+      "Firm": 660,
+      "Good": 660,
+      "Soft": 690,
+      "Heavy": 710
+    },
+    "SASI": {
+      "Firm": 610,
+      "Good": 610,
+      "Soft": 640,
+      "Heavy": 660
+    },
+    "OI": {
+      "Firm": 640,
+      "Good": 640,
+      "Soft": 670,
+      "Heavy": 690
+    }
+  },
+  "10208": {
+    "NIGE": {
+      "Firm": 1850,
+      "Good": 1860,
+      "Soft": 1950,
+      "Heavy": 2020
+    },
+    "SEN": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1380,
+      "Heavy": 1450
+    },
+    "SASI": {
+      "Firm": 1160,
+      "Good": 1160,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "OI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1240,
+      "Heavy": 1300
+    }
+  },
+  "10301": {
+    "NIGE": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 850,
+      "Heavy": 850
+    },
+    "SEN": {
+      "Firm": 460,
+      "Good": 460,
+      "Soft": 500,
+      "Heavy": 490
+    },
+    "SASI": {
+      "Firm": 440,
+      "Good": 440,
+      "Soft": 470,
+      "Heavy": 470
+    },
+    "OI": {
+      "Firm": 450,
+      "Good": 450,
+      "Soft": 480,
+      "Heavy": 480
+    }
+  },
+  "10302": {
+    "NIGE": {
+      "Firm": 820,
+      "Good": 820,
+      "Soft": 870,
+      "Heavy": 860
+    },
+    "SEN": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 540,
+      "Heavy": 530
+    },
+    "SASI": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 510,
+      "Heavy": 500
+    },
+    "OI": {
+      "Firm": 480,
+      "Good": 480,
+      "Soft": 520,
+      "Heavy": 510
+    }
+  },
+  "10303": {
+    "NIGE": {
+      "Firm": 920,
+      "Good": 920,
+      "Soft": 970,
+      "Heavy": 970
+    },
+    "SEN": {
+      "Firm": 590,
+      "Good": 590,
+      "Soft": 640,
+      "Heavy": 640
+    },
+    "SASI": {
+      "Firm": 560,
+      "Good": 560,
+      "Soft": 600,
+      "Heavy": 600
+    },
+    "OI": {
+      "Firm": 570,
+      "Good": 570,
+      "Soft": 620,
+      "Heavy": 610
+    }
+  },
+  "10304": {
+    "NIGE": {
+      "Firm": 950,
+      "Good": 950,
+      "Soft": 1010,
+      "Heavy": 1000
+    },
+    "SEN": {
+      "Firm": 630,
+      "Good": 630,
+      "Soft": 680,
+      "Heavy": 680
+    },
+    "SASI": {
+      "Firm": 590,
+      "Good": 590,
+      "Soft": 640,
+      "Heavy": 630
+    },
+    "OI": {
+      "Firm": 600,
+      "Good": 600,
+      "Soft": 650,
+      "Heavy": 650
+    }
+  },
+  "10305": {
+    "NIGE": {
+      "Firm": 1080,
+      "Good": 1080,
+      "Soft": 1150,
+      "Heavy": 1140
+    },
+    "SEN": {
+      "Firm": 770,
+      "Good": 770,
+      "Soft": 840,
+      "Heavy": 830
+    },
+    "SASI": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 790,
+      "Heavy": 790
+    },
+    "OI": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 810,
+      "Heavy": 810
+    }
+  },
+  "10306": {
+    "NIGE": {
+      "Firm": 1360,
+      "Good": 1360,
+      "Soft": 1510,
+      "Heavy": 1500
+    },
+    "SEN": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1050,
+      "Heavy": 1040
+    },
+    "SASI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 980,
+      "Heavy": 970
+    },
+    "OI": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 1000,
+      "Heavy": 990
+    }
+  },
+  "10307": {
+    "NIGE": {
+      "Firm": 1200,
+      "Good": 1200,
+      "Soft": 1340,
+      "Heavy": 1330
+    },
+    "SEN": {
+      "Firm": 920,
+      "Good": 920,
+      "Soft": 990,
+      "Heavy": 980
+    },
+    "SASI": {
+      "Firm": 840,
+      "Good": 840,
+      "Soft": 910,
+      "Heavy": 910
+    },
+    "OI": {
+      "Firm": 860,
+      "Good": 860,
+      "Soft": 930,
+      "Heavy": 930
+    }
+  },
+  "10308": {
+    "NIGE": {
+      "Firm": 1610,
+      "Good": 1610,
+      "Soft": 1770,
+      "Heavy": 1760
+    },
+    "SEN": {
+      "Firm": 1110,
+      "Good": 1110,
+      "Soft": 1190,
+      "Heavy": 1180
+    },
+    "SASI": {
+      "Firm": 1030,
+      "Good": 1030,
+      "Soft": 1100,
+      "Heavy": 1090
+    },
+    "OI": {
+      "Firm": 1050,
+      "Good": 1050,
+      "Soft": 1120,
+      "Heavy": 1120
+    }
+  },
+  "10309": {
+    "NIGE": {
+      "Firm": 1750,
+      "Good": 1750,
+      "Soft": 1930,
+      "Heavy": 1900
+    },
+    "SEN": {
+      "Firm": 1190,
+      "Good": 1190,
+      "Soft": 1350,
+      "Heavy": 1320
+    },
+    "SASI": {
+      "Firm": 1100,
+      "Good": 1100,
+      "Soft": 1180,
+      "Heavy": 1170
+    },
+    "OI": {
+      "Firm": 1130,
+      "Good": 1130,
+      "Soft": 1210,
+      "Heavy": 1200
+    }
+  },
+  "10310": {
+    "NIGE": {
+      "Firm": 820,
+      "Good": 820,
+      "Soft": 850,
+      "Heavy": 860
+    },
+    "SEN": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 520,
+      "Heavy": 530
+    },
+    "SASI": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 490,
+      "Heavy": 500
+    },
+    "OI": {
+      "Firm": 480,
+      "Good": 480,
+      "Soft": 500,
+      "Heavy": 510
+    }
+  },
+  "10311": {
+    "NIGE": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "SEN": {
+      "Firm": 850,
+      "Good": 850,
+      "Soft": 890,
+      "Heavy": 910
+    },
+    "SASI": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 820,
+      "Heavy": 850
+    },
+    "OI": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 840,
+      "Heavy": 870
+    }
+  },
+  "10312": {
+    "NIGE": {
+      "Firm": 1840,
+      "Good": 1840,
+      "Soft": 1930,
+      "Heavy": 2000
+    },
+    "SEN": {
+      "Firm": 1310,
+      "Good": 1310,
+      "Soft": 1400,
+      "Heavy": 1480
+    },
+    "SASI": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1210,
+      "Heavy": 1270
+    },
+    "OI": {
+      "Firm": 1190,
+      "Good": 1190,
+      "Soft": 1260,
+      "Heavy": 1320
+    }
+  },
+  "10401": {
+    "NIGE": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 850,
+      "Heavy": 850
+    },
+    "SEN": {
+      "Firm": 490,
+      "Good": 490,
+      "Soft": 530,
+      "Heavy": 530
+    },
+    "SASI": {
+      "Firm": 460,
+      "Good": 460,
+      "Soft": 500,
+      "Heavy": 500
+    },
+    "OI": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 510,
+      "Heavy": 510
+    }
+  },
+  "10402": {
+    "NIGE": {
+      "Firm": 1160,
+      "Good": 1160,
+      "Soft": 1260,
+      "Heavy": 1240
+    },
+    "SEN": {
+      "Firm": 840,
+      "Good": 840,
+      "Soft": 910,
+      "Heavy": 910
+    },
+    "SASI": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 840,
+      "Heavy": 830
+    },
+    "OI": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 860,
+      "Heavy": 850
+    }
+  },
+  "10403": {
+    "NIGE": {
+      "Firm": 1350,
+      "Good": 1350,
+      "Soft": 1510,
+      "Heavy": 1490
+    },
+    "SEN": {
+      "Firm": 970,
+      "Good": 970,
+      "Soft": 1040,
+      "Heavy": 1040
+    },
+    "SASI": {
+      "Firm": 900,
+      "Good": 900,
+      "Soft": 970,
+      "Heavy": 960
+    },
+    "OI": {
+      "Firm": 930,
+      "Good": 920,
+      "Soft": 990,
+      "Heavy": 980
+    }
+  },
+  "10404": {
+    "NIGE": {
+      "Firm": 1930,
+      "Good": 1920,
+      "Soft": 2120,
+      "Heavy": 2100
+    },
+    "SEN": {
+      "Firm": 1440,
+      "Good": 1430,
+      "Soft": 1620,
+      "Heavy": 1600
+    },
+    "SASI": {
+      "Firm": 1240,
+      "Good": 1240,
+      "Soft": 1420,
+      "Heavy": 1400
+    },
+    "OI": {
+      "Firm": 1300,
+      "Good": 1300,
+      "Soft": 1470,
+      "Heavy": 1450
+    }
+  },
+  "10405": {
+    "NIGE": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 820,
+      "Heavy": 840
+    },
+    "SEN": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 490,
+      "Heavy": 510
+    },
+    "SASI": {
+      "Firm": 450,
+      "Good": 450,
+      "Soft": 460,
+      "Heavy": 480
+    },
+    "OI": {
+      "Firm": 460,
+      "Good": 460,
+      "Soft": 480,
+      "Heavy": 490
+    }
+  },
+  "10406": {
+    "NIGE": {
+      "Firm": 1020,
+      "Good": 1030,
+      "Soft": 1060,
+      "Heavy": 1080
+    },
+    "SEN": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 770,
+      "Heavy": 790
+    },
+    "SASI": {
+      "Firm": 680,
+      "Good": 680,
+      "Soft": 710,
+      "Heavy": 730
+    },
+    "OI": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 730,
+      "Heavy": 750
+    }
+  },
+  "10407": {
+    "NIGE": {
+      "Firm": 1850,
+      "Good": 1850,
+      "Soft": 1950,
+      "Heavy": 2020
+    },
+    "SEN": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1380,
+      "Heavy": 1450
+    },
+    "SASI": {
+      "Firm": 1160,
+      "Good": 1160,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "OI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1240,
+      "Heavy": 1300
+    }
+  },
+  "10501": {
+    "NIGE": {
+      "Firm": 910,
+      "Good": 860,
+      "Soft": 920,
+      "Heavy": 920
+    },
+    "SEN": {
+      "Firm": 420,
+      "Good": 420,
+      "Soft": 450,
+      "Heavy": 420
+    },
+    "SASI": {
+      "Firm": 390,
+      "Good": 380,
+      "Soft": 430,
+      "Heavy": 430
+    },
+    "OI": {
+      "Firm": 380,
+      "Good": 400,
+      "Soft": 440,
+      "Heavy": 430
+    }
+  },
+  "10502": {
+    "NIGE": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1040,
+      "Heavy": 1030
+    },
+    "SEN": {
+      "Firm": 690,
+      "Good": 690,
+      "Soft": 740,
+      "Heavy": 740
+    },
+    "SASI": {
+      "Firm": 650,
+      "Good": 650,
+      "Soft": 700,
+      "Heavy": 700
+    },
+    "OI": {
+      "Firm": 660,
+      "Good": 660,
+      "Soft": 720,
+      "Heavy": 710
+    }
+  },
+  "10503": {
+    "NIGE": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1040,
+      "Heavy": 1040
+    },
+    "SEN": {
+      "Firm": 680,
+      "Good": 680,
+      "Soft": 740,
+      "Heavy": 730
+    },
+    "SASI": {
+      "Firm": 620,
+      "Good": 620,
+      "Soft": 680,
+      "Heavy": 670
+    },
+    "OI": {
+      "Firm": 650,
+      "Good": 650,
+      "Soft": 710,
+      "Heavy": 700
+    }
+  },
+  "10504": {
+    "NIGE": {
+      "Firm": 1220,
+      "Good": 1410,
+      "Soft": 1340,
+      "Heavy": 1510
+    },
+    "SEN": {
+      "Firm": 770,
+      "Good": 800,
+      "Soft": 840,
+      "Heavy": 790
+    },
+    "SASI": {
+      "Firm": 710,
+      "Good": 700,
+      "Soft": 810,
+      "Heavy": 770
+    },
+    "OI": {
+      "Firm": 720,
+      "Good": 730,
+      "Soft": 840,
+      "Heavy": 760
+    }
+  },
+  "10505": {
+    "NIGE": {
+      "Firm": 1410,
+      "Good": 1400,
+      "Soft": 1560,
+      "Heavy": 1550
+    },
+    "SEN": {
+      "Firm": 1030,
+      "Good": 1030,
+      "Soft": 1100,
+      "Heavy": 1100
+    },
+    "SASI": {
+      "Firm": 950,
+      "Good": 950,
+      "Soft": 1020,
+      "Heavy": 1020
+    },
+    "OI": {
+      "Firm": 970,
+      "Good": 970,
+      "Soft": 1050,
+      "Heavy": 1040
+    }
+  },
+  "10506": {
+    "NIGE": {
+      "Firm": 1680,
+      "Good": 1670,
+      "Soft": 1860,
+      "Heavy": 1840
+    },
+    "SEN": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1330,
+      "Heavy": 1310
+    },
+    "SASI": {
+      "Firm": 1090,
+      "Good": 1090,
+      "Soft": 1170,
+      "Heavy": 1160
+    },
+    "OI": {
+      "Firm": 1120,
+      "Good": 1120,
+      "Soft": 1200,
+      "Heavy": 1190
+    }
+  },
+  "10507": {
+    "NIGE": {
+      "Firm": 3220,
+      "Good": 3220,
+      "Soft": 3490,
+      "Heavy": 3460
+    },
+    "SEN": {
+      "Firm": 2960,
+      "Good": 2960,
+      "Soft": 3240,
+      "Heavy": 3210
+    },
+    "SASI": {
+      "Firm": 2650,
+      "Good": 2650,
+      "Soft": 2900,
+      "Heavy": 2870
+    },
+    "OI": {
+      "Firm": 2720,
+      "Good": 2720,
+      "Soft": 2980,
+      "Heavy": 2950
+    }
+  },
+  "10508": {
+    "NIGE": {
+      "Firm": 840,
+      "Good": 840,
+      "Soft": 860,
+      "Heavy": 880
+    },
+    "SEN": {
+      "Firm": 510,
+      "Good": 510,
+      "Soft": 540,
+      "Heavy": 550
+    },
+    "SASI": {
+      "Firm": 480,
+      "Good": 480,
+      "Soft": 500,
+      "Heavy": 520
+    },
+    "OI": {
+      "Firm": 490,
+      "Good": 490,
+      "Soft": 510,
+      "Heavy": 530
+    }
+  },
+  "10509": {
+    "NIGE": {
+      "Firm": 1110,
+      "Good": 1110,
+      "Soft": 1140,
+      "Heavy": 1170
+    },
+    "SEN": {
+      "Firm": 820,
+      "Good": 820,
+      "Soft": 850,
+      "Heavy": 870
+    },
+    "SASI": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 790,
+      "Heavy": 810
+    },
+    "OI": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 810,
+      "Heavy": 830
+    }
+  },
+  "10510": {
+    "NIGE": {
+      "Firm": 1850,
+      "Good": 1850,
+      "Soft": 1950,
+      "Heavy": 2020
+    },
+    "SEN": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1380,
+      "Heavy": 1450
+    },
+    "SASI": {
+      "Firm": 1150,
+      "Good": 1150,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "OI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1240,
+      "Heavy": 1300
+    }
+  },
+  "10511": {
+    "NIGE": {
+      "Firm": 1840,
+      "Good": 1840,
+      "Soft": 1930,
+      "Heavy": 2000
+    },
+    "SEN": {
+      "Firm": 1310,
+      "Good": 1310,
+      "Soft": 1400,
+      "Heavy": 1470
+    },
+    "SASI": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1210,
+      "Heavy": 1270
+    },
+    "OI": {
+      "Firm": 1190,
+      "Good": 1190,
+      "Soft": 1260,
+      "Heavy": 1320
+    }
+  },
+  "10601": {
+    "NIGE": {
+      "Firm": 890,
+      "Good": 890,
+      "Soft": 950,
+      "Heavy": 940
+    },
+    "SEN": {
+      "Firm": 570,
+      "Good": 570,
+      "Soft": 630,
+      "Heavy": 620
+    },
+    "SASI": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 580,
+      "Heavy": 570
+    },
+    "OI": {
+      "Firm": 550,
+      "Good": 550,
+      "Soft": 590,
+      "Heavy": 590
+    }
+  },
+  "10602": {
+    "NIGE": {
+      "Firm": 1070,
+      "Good": 1110,
+      "Soft": 1240,
+      "Heavy": 1130
+    },
+    "SEN": {
+      "Firm": 570,
+      "Good": 580,
+      "Soft": 680,
+      "Heavy": 650
+    },
+    "SASI": {
+      "Firm": 560,
+      "Good": 530,
+      "Soft": 610,
+      "Heavy": 620
+    },
+    "OI": {
+      "Firm": 570,
+      "Good": 550,
+      "Soft": 610,
+      "Heavy": 590
+    }
+  },
+  "10603": {
+    "NIGE": {
+      "Firm": 1120,
+      "Good": 1120,
+      "Soft": 1190,
+      "Heavy": 1180
+    },
+    "SEN": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 880,
+      "Heavy": 870
+    },
+    "SASI": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 810,
+      "Heavy": 800
+    },
+    "OI": {
+      "Firm": 770,
+      "Good": 770,
+      "Soft": 820,
+      "Heavy": 820
+    }
+  },
+  "10604": {
+    "NIGE": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1300,
+      "Heavy": 1290
+    },
+    "SEN": {
+      "Firm": 880,
+      "Good": 890,
+      "Soft": 960,
+      "Heavy": 950
+    },
+    "SASI": {
+      "Firm": 820,
+      "Good": 810,
+      "Soft": 880,
+      "Heavy": 870
+    },
+    "OI": {
+      "Firm": 830,
+      "Good": 830,
+      "Soft": 900,
+      "Heavy": 890
+    }
+  },
+  "10605": {
+    "NIGE": {
+      "Firm": 1610,
+      "Good": 1610,
+      "Soft": 1780,
+      "Heavy": 1760
+    },
+    "SEN": {
+      "Firm": 1130,
+      "Good": 1130,
+      "Soft": 1220,
+      "Heavy": 1200
+    },
+    "SASI": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1120,
+      "Heavy": 1110
+    },
+    "OI": {
+      "Firm": 1060,
+      "Good": 1060,
+      "Soft": 1140,
+      "Heavy": 1130
+    }
+  },
+  "10606": {
+    "NIGE": {
+      "Firm": 1580,
+      "Good": 1760,
+      "Soft": 2080,
+      "Heavy": 1660
+    },
+    "SEN": {
+      "Firm": 1010,
+      "Good": 980,
+      "Soft": 1130,
+      "Heavy": 1090
+    },
+    "SASI": {
+      "Firm": 960,
+      "Good": 940,
+      "Soft": 1050,
+      "Heavy": 1030
+    },
+    "OI": {
+      "Firm": 1020,
+      "Good": 990,
+      "Soft": 1090,
+      "Heavy": 1070
+    }
+  },
+  "10607": {
+    "NIGE": {
+      "Firm": 1860,
+      "Good": 1860,
+      "Soft": 2050,
+      "Heavy": 2030
+    },
+    "SEN": {
+      "Firm": 1320,
+      "Good": 1320,
+      "Soft": 1500,
+      "Heavy": 1480
+    },
+    "SASI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1320,
+      "Heavy": 1300
+    },
+    "OI": {
+      "Firm": 1200,
+      "Good": 1200,
+      "Soft": 1360,
+      "Heavy": 1340
+    }
+  },
+  "10608": {
+    "NIGE": {
+      "Firm": 2710,
+      "Good": 2710,
+      "Soft": 2960,
+      "Heavy": 2930
+    },
+    "SEN": {
+      "Firm": 2610,
+      "Good": 2610,
+      "Soft": 2870,
+      "Heavy": 2830
+    },
+    "SASI": {
+      "Firm": 2300,
+      "Good": 2300,
+      "Soft": 2530,
+      "Heavy": 2500
+    },
+    "OI": {
+      "Firm": 2370,
+      "Good": 2370,
+      "Soft": 2600,
+      "Heavy": 2580
+    }
+  },
+  "10609": {
+    "NIGE": {
+      "Firm": 870,
+      "Good": 870,
+      "Soft": 890,
+      "Heavy": 910
+    },
+    "SEN": {
+      "Firm": 570,
+      "Good": 570,
+      "Soft": 590,
+      "Heavy": 610
+    },
+    "SASI": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 550,
+      "Heavy": 570
+    },
+    "OI": {
+      "Firm": 540,
+      "Good": 540,
+      "Soft": 570,
+      "Heavy": 580
+    }
+  },
+  "10610": {
+    "NIGE": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 960,
+      "Heavy": 980
+    },
+    "SEN": {
+      "Firm": 610,
+      "Good": 610,
+      "Soft": 640,
+      "Heavy": 660
+    },
+    "SASI": {
+      "Firm": 570,
+      "Good": 570,
+      "Soft": 600,
+      "Heavy": 610
+    },
+    "OI": {
+      "Firm": 590,
+      "Good": 590,
+      "Soft": 610,
+      "Heavy": 630
+    }
+  },
+  "10611": {
+    "NIGE": {
+      "Firm": 1030,
+      "Good": 1030,
+      "Soft": 1060,
+      "Heavy": 1090
+    },
+    "SEN": {
+      "Firm": 720,
+      "Good": 720,
+      "Soft": 750,
+      "Heavy": 770
+    },
+    "SASI": {
+      "Firm": 670,
+      "Good": 670,
+      "Soft": 700,
+      "Heavy": 720
+    },
+    "OI": {
+      "Firm": 690,
+      "Good": 690,
+      "Soft": 710,
+      "Heavy": 740
+    }
+  },
+  "10612": {
+    "NIGE": {
+      "Firm": 1340,
+      "Good": 1340,
+      "Soft": 1410,
+      "Heavy": 1480
+    },
+    "SEN": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1020,
+      "Heavy": 1050
+    },
+    "SASI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 950,
+      "Heavy": 970
+    },
+    "OI": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 970,
+      "Heavy": 990
+    }
+  },
+  "10613": {
+    "NIGE": {
+      "Firm": 1850,
+      "Good": 1860,
+      "Soft": 1940,
+      "Heavy": 2020
+    },
+    "SEN": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1380,
+      "Heavy": 1450
+    },
+    "SASI": {
+      "Firm": 1150,
+      "Good": 1150,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "OI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1230,
+      "Heavy": 1300
+    }
+  },
+  "10701": {
+    "NIGE": {
+      "Firm": 550,
+      "Good": 550,
+      "Soft": 590,
+      "Heavy": 580
+    },
+    "SEN": {
+      "Firm": 230,
+      "Good": 230,
+      "Soft": 270,
+      "Heavy": 270
+    },
+    "SASI": {
+      "Firm": 240,
+      "Good": 240,
+      "Soft": 270,
+      "Heavy": 260
+    },
+    "OI": {
+      "Firm": 250,
+      "Good": 250,
+      "Soft": 280,
+      "Heavy": 280
+    }
+  },
+  "10702": {
+    "NIGE": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 790,
+      "Heavy": 790
+    },
+    "SEN": {
+      "Firm": 390,
+      "Good": 390,
+      "Soft": 440,
+      "Heavy": 430
+    },
+    "SASI": {
+      "Firm": 360,
+      "Good": 360,
+      "Soft": 400,
+      "Heavy": 390
+    },
+    "OI": {
+      "Firm": 370,
+      "Good": 370,
+      "Soft": 410,
+      "Heavy": 410
+    }
+  },
+  "10703": {
+    "NIGE": {
+      "Firm": 920,
+      "Good": 920,
+      "Soft": 970,
+      "Heavy": 970
+    },
+    "SEN": {
+      "Firm": 580,
+      "Good": 580,
+      "Soft": 630,
+      "Heavy": 630
+    },
+    "SASI": {
+      "Firm": 540,
+      "Good": 540,
+      "Soft": 590,
+      "Heavy": 580
+    },
+    "OI": {
+      "Firm": 550,
+      "Good": 550,
+      "Soft": 600,
+      "Heavy": 590
+    }
+  },
+  "10704": {
+    "NIGE": {
+      "Firm": 1100,
+      "Good": 1090,
+      "Soft": 1170,
+      "Heavy": 1160
+    },
+    "SEN": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 880,
+      "Heavy": 870
+    },
+    "SASI": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 820,
+      "Heavy": 810
+    },
+    "OI": {
+      "Firm": 770,
+      "Good": 770,
+      "Soft": 830,
+      "Heavy": 820
+    }
+  },
+  "10705": {
+    "NIGE": {
+      "Firm": 1340,
+      "Good": 1340,
+      "Soft": 1500,
+      "Heavy": 1480
+    },
+    "SEN": {
+      "Firm": 960,
+      "Good": 960,
+      "Soft": 1040,
+      "Heavy": 1030
+    },
+    "SASI": {
+      "Firm": 890,
+      "Good": 890,
+      "Soft": 960,
+      "Heavy": 950
+    },
+    "OI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 980,
+      "Heavy": 980
+    }
+  },
+  "10706": {
+    "NIGE": {
+      "Firm": 820,
+      "Good": 820,
+      "Soft": 850,
+      "Heavy": 860
+    },
+    "SEN": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 520,
+      "Heavy": 540
+    },
+    "SASI": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 490,
+      "Heavy": 500
+    },
+    "OI": {
+      "Firm": 480,
+      "Good": 480,
+      "Soft": 500,
+      "Heavy": 520
+    }
+  },
+  "10707": {
+    "NIGE": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 830,
+      "Heavy": 850
+    },
+    "SEN": {
+      "Firm": 460,
+      "Good": 460,
+      "Soft": 480,
+      "Heavy": 500
+    },
+    "SASI": {
+      "Firm": 420,
+      "Good": 420,
+      "Soft": 440,
+      "Heavy": 460
+    },
+    "OI": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 450,
+      "Heavy": 470
+    }
+  },
+  "10708": {
+    "NIGE": {
+      "Firm": 1050,
+      "Good": 1050,
+      "Soft": 1080,
+      "Heavy": 1110
+    },
+    "SEN": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 770,
+      "Heavy": 790
+    },
+    "SASI": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 720,
+      "Heavy": 750
+    },
+    "OI": {
+      "Firm": 710,
+      "Good": 710,
+      "Soft": 740,
+      "Heavy": 760
+    }
+  },
+  "10709": {
+    "NIGE": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1230,
+      "Heavy": 1290
+    },
+    "SEN": {
+      "Firm": 870,
+      "Good": 870,
+      "Soft": 900,
+      "Heavy": 930
+    },
+    "SASI": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 840,
+      "Heavy": 870
+    },
+    "OI": {
+      "Firm": 830,
+      "Good": 830,
+      "Soft": 860,
+      "Heavy": 890
+    }
+  },
+  "10801": {
+    "NIGE": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 830,
+      "Heavy": 820
+    },
+    "SEN": {
+      "Firm": 470,
+      "Good": 470,
+      "Soft": 510,
+      "Heavy": 510
+    },
+    "SASI": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 470,
+      "Heavy": 470
+    },
+    "OI": {
+      "Firm": 440,
+      "Good": 440,
+      "Soft": 480,
+      "Heavy": 480
+    }
+  },
+  "10802": {
+    "NIGE": {
+      "Firm": 900,
+      "Good": 900,
+      "Soft": 960,
+      "Heavy": 950
+    },
+    "SEN": {
+      "Firm": 580,
+      "Good": 580,
+      "Soft": 620,
+      "Heavy": 620
+    },
+    "SASI": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 570,
+      "Heavy": 560
+    },
+    "OI": {
+      "Firm": 540,
+      "Good": 540,
+      "Soft": 580,
+      "Heavy": 580
+    }
+  },
+  "10803": {
+    "NIGE": {
+      "Firm": 880,
+      "Good": 880,
+      "Soft": 930,
+      "Heavy": 920
+    },
+    "SEN": {
+      "Firm": 560,
+      "Good": 560,
+      "Soft": 610,
+      "Heavy": 600
+    },
+    "SASI": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 570,
+      "Heavy": 560
+    },
+    "OI": {
+      "Firm": 540,
+      "Good": 540,
+      "Soft": 580,
+      "Heavy": 580
+    }
+  },
+  "10804": {
+    "NIGE": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1100,
+      "Heavy": 1100
+    },
+    "SEN": {
+      "Firm": 720,
+      "Good": 720,
+      "Soft": 770,
+      "Heavy": 770
+    },
+    "SASI": {
+      "Firm": 660,
+      "Good": 660,
+      "Soft": 710,
+      "Heavy": 700
+    },
+    "OI": {
+      "Firm": 670,
+      "Good": 670,
+      "Soft": 720,
+      "Heavy": 720
+    }
+  },
+  "10805": {
+    "NIGE": {
+      "Firm": 1030,
+      "Good": 1030,
+      "Soft": 1090,
+      "Heavy": 1080
+    },
+    "SEN": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 760,
+      "Heavy": 750
+    },
+    "SASI": {
+      "Firm": 660,
+      "Good": 660,
+      "Soft": 710,
+      "Heavy": 700
+    },
+    "OI": {
+      "Firm": 670,
+      "Good": 670,
+      "Soft": 720,
+      "Heavy": 720
+    }
+  },
+  "10806": {
+    "NIGE": {
+      "Firm": 1100,
+      "Good": 1100,
+      "Soft": 1160,
+      "Heavy": 1160
+    },
+    "SEN": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 850,
+      "Heavy": 840
+    },
+    "SASI": {
+      "Firm": 730,
+      "Good": 730,
+      "Soft": 790,
+      "Heavy": 780
+    },
+    "OI": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 800,
+      "Heavy": 800
+    }
+  },
+  "10807": {
+    "NIGE": {
+      "Firm": 1350,
+      "Good": 1350,
+      "Soft": 1500,
+      "Heavy": 1490
+    },
+    "SEN": {
+      "Firm": 970,
+      "Good": 970,
+      "Soft": 1040,
+      "Heavy": 1030
+    },
+    "SASI": {
+      "Firm": 900,
+      "Good": 900,
+      "Soft": 970,
+      "Heavy": 960
+    },
+    "OI": {
+      "Firm": 920,
+      "Good": 920,
+      "Soft": 990,
+      "Heavy": 980
+    }
+  },
+  "10808": {
+    "NIGE": {
+      "Firm": 1580,
+      "Good": 1580,
+      "Soft": 1750,
+      "Heavy": 1730
+    },
+    "SEN": {
+      "Firm": 1090,
+      "Good": 1090,
+      "Soft": 1180,
+      "Heavy": 1170
+    },
+    "SASI": {
+      "Firm": 1020,
+      "Good": 1020,
+      "Soft": 1090,
+      "Heavy": 1080
+    },
+    "OI": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1110,
+      "Heavy": 1100
+    }
+  },
+  "10809": {
+    "NIGE": {
+      "Firm": 1840,
+      "Good": 1840,
+      "Soft": 2020,
+      "Heavy": 2000
+    },
+    "SEN": {
+      "Firm": 1260,
+      "Good": 1260,
+      "Soft": 1440,
+      "Heavy": 1420
+    },
+    "SASI": {
+      "Firm": 1140,
+      "Good": 1140,
+      "Soft": 1240,
+      "Heavy": 1230
+    },
+    "OI": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1290,
+      "Heavy": 1270
+    }
+  },
+  "10810": {
+    "NIGE": {
+      "Firm": 2580,
+      "Good": 2580,
+      "Soft": 2800,
+      "Heavy": 2780
+    },
+    "SEN": {
+      "Firm": 2140,
+      "Good": 2130,
+      "Soft": 2360,
+      "Heavy": 2340
+    },
+    "SASI": {
+      "Firm": 1880,
+      "Good": 1880,
+      "Soft": 2090,
+      "Heavy": 2060
+    },
+    "OI": {
+      "Firm": 1940,
+      "Good": 1940,
+      "Soft": 2150,
+      "Heavy": 2120
+    }
+  },
+  "10811": {
+    "NIGE": {
+      "Firm": 2640,
+      "Good": 2580,
+      "Soft": 2620,
+      "Heavy": 2640
+    },
+    "SEN": {
+      "Firm": 2040,
+      "Good": 2000,
+      "Soft": 2300,
+      "Heavy": 2230
+    },
+    "SASI": {
+      "Firm": 1780,
+      "Good": 1750,
+      "Soft": 1960,
+      "Heavy": 1910
+    },
+    "OI": {
+      "Firm": 1830,
+      "Good": 1820,
+      "Soft": 2010,
+      "Heavy": 2010
+    }
+  },
+  "10812": {
+    "NIGE": {
+      "Firm": 770,
+      "Good": 770,
+      "Soft": 790,
+      "Heavy": 810
+    },
+    "SEN": {
+      "Firm": 460,
+      "Good": 460,
+      "Soft": 480,
+      "Heavy": 500
+    },
+    "SASI": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 450,
+      "Heavy": 460
+    },
+    "OI": {
+      "Firm": 440,
+      "Good": 440,
+      "Soft": 450,
+      "Heavy": 470
+    }
+  },
+  "10813": {
+    "NIGE": {
+      "Firm": 900,
+      "Good": 900,
+      "Soft": 930,
+      "Heavy": 950
+    },
+    "SEN": {
+      "Firm": 560,
+      "Good": 560,
+      "Soft": 590,
+      "Heavy": 600
+    },
+    "SASI": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 550,
+      "Heavy": 560
+    },
+    "OI": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 560,
+      "Heavy": 570
+    }
+  },
+  "10814": {
+    "NIGE": {
+      "Firm": 1110,
+      "Good": 1110,
+      "Soft": 1150,
+      "Heavy": 1170
+    },
+    "SEN": {
+      "Firm": 790,
+      "Good": 790,
+      "Soft": 820,
+      "Heavy": 840
+    },
+    "SASI": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 780,
+      "Heavy": 800
+    },
+    "OI": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 790,
+      "Heavy": 820
+    }
+  },
+  "10815": {
+    "NIGE": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1210,
+      "Heavy": 1270
+    },
+    "SEN": {
+      "Firm": 860,
+      "Good": 860,
+      "Soft": 890,
+      "Heavy": 920
+    },
+    "SASI": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 830,
+      "Heavy": 860
+    },
+    "OI": {
+      "Firm": 820,
+      "Good": 820,
+      "Soft": 850,
+      "Heavy": 880
+    }
+  },
+  "10901": {
+    "NIGE": {
+      "Firm": 730,
+      "Good": 720,
+      "Soft": 770,
+      "Heavy": 760
+    },
+    "SEN": {
+      "Firm": 400,
+      "Good": 400,
+      "Soft": 440,
+      "Heavy": 440
+    },
+    "SASI": {
+      "Firm": 380,
+      "Good": 380,
+      "Soft": 420,
+      "Heavy": 410
+    },
+    "OI": {
+      "Firm": 390,
+      "Good": 390,
+      "Soft": 430,
+      "Heavy": 430
+    }
+  },
+  "10902": {
+    "NIGE": {
+      "Firm": 840,
+      "Good": 840,
+      "Soft": 890,
+      "Heavy": 880
+    },
+    "SEN": {
+      "Firm": 530,
+      "Good": 530,
+      "Soft": 580,
+      "Heavy": 580
+    },
+    "SASI": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 540,
+      "Heavy": 540
+    },
+    "OI": {
+      "Firm": 510,
+      "Good": 510,
+      "Soft": 550,
+      "Heavy": 550
+    }
+  },
+  "10903": {
+    "NIGE": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1100,
+      "Heavy": 1090
+    },
+    "SEN": {
+      "Firm": 730,
+      "Good": 730,
+      "Soft": 790,
+      "Heavy": 780
+    },
+    "SASI": {
+      "Firm": 690,
+      "Good": 690,
+      "Soft": 740,
+      "Heavy": 740
+    },
+    "OI": {
+      "Firm": 710,
+      "Good": 700,
+      "Soft": 760,
+      "Heavy": 750
+    }
+  },
+  "10904": {
+    "NIGE": {
+      "Firm": 1160,
+      "Good": 1160,
+      "Soft": 1260,
+      "Heavy": 1250
+    },
+    "SEN": {
+      "Firm": 850,
+      "Good": 850,
+      "Soft": 920,
+      "Heavy": 910
+    },
+    "SASI": {
+      "Firm": 790,
+      "Good": 790,
+      "Soft": 850,
+      "Heavy": 850
+    },
+    "OI": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 870,
+      "Heavy": 860
+    }
+  },
+  "10905": {
+    "NIGE": {
+      "Firm": 1280,
+      "Good": 1280,
+      "Soft": 1430,
+      "Heavy": 1410
+    },
+    "SEN": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 1000,
+      "Heavy": 990
+    },
+    "SASI": {
+      "Firm": 860,
+      "Good": 860,
+      "Soft": 930,
+      "Heavy": 920
+    },
+    "OI": {
+      "Firm": 880,
+      "Good": 880,
+      "Soft": 940,
+      "Heavy": 940
+    }
+  },
+  "10906": {
+    "NIGE": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1450,
+      "Heavy": 1430
+    },
+    "SEN": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1120,
+      "Heavy": 1110
+    },
+    "SASI": {
+      "Firm": 960,
+      "Good": 960,
+      "Soft": 1030,
+      "Heavy": 1020
+    },
+    "OI": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1050,
+      "Heavy": 1040
+    }
+  },
+  "10907": {
+    "NIGE": {
+      "Firm": 1780,
+      "Good": 1780,
+      "Soft": 1960,
+      "Heavy": 1940
+    },
+    "SEN": {
+      "Firm": 1270,
+      "Good": 1270,
+      "Soft": 1450,
+      "Heavy": 1430
+    },
+    "SASI": {
+      "Firm": 1150,
+      "Good": 1150,
+      "Soft": 1250,
+      "Heavy": 1230
+    },
+    "OI": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1300,
+      "Heavy": 1280
+    }
+  },
+  "10908": {
+    "NIGE": {
+      "Firm": 1660,
+      "Good": 1660,
+      "Soft": 1850,
+      "Heavy": 1830
+    },
+    "SEN": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1480,
+      "Heavy": 1460
+    },
+    "SASI": {
+      "Firm": 1150,
+      "Good": 1150,
+      "Soft": 1270,
+      "Heavy": 1250
+    },
+    "OI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1320,
+      "Heavy": 1300
+    }
+  },
+  "10909": {
+    "NIGE": {
+      "Firm": 2290,
+      "Good": 2280,
+      "Soft": 2500,
+      "Heavy": 2480
+    },
+    "SEN": {
+      "Firm": 1760,
+      "Good": 1760,
+      "Soft": 1980,
+      "Heavy": 1960
+    },
+    "SASI": {
+      "Firm": 1520,
+      "Good": 1520,
+      "Soft": 1720,
+      "Heavy": 1700
+    },
+    "OI": {
+      "Firm": 1580,
+      "Good": 1580,
+      "Soft": 1780,
+      "Heavy": 1750
+    }
+  },
+  "10910": {
+    "NIGE": {
+      "Firm": 620,
+      "Good": 620,
+      "Soft": 640,
+      "Heavy": 660
+    },
+    "SEN": {
+      "Firm": 320,
+      "Good": 320,
+      "Soft": 330,
+      "Heavy": 350
+    },
+    "SASI": {
+      "Firm": 290,
+      "Good": 290,
+      "Soft": 300,
+      "Heavy": 320
+    },
+    "OI": {
+      "Firm": 290,
+      "Good": 290,
+      "Soft": 310,
+      "Heavy": 320
+    }
+  },
+  "10911": {
+    "NIGE": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 830,
+      "Heavy": 850
+    },
+    "SEN": {
+      "Firm": 460,
+      "Good": 460,
+      "Soft": 480,
+      "Heavy": 500
+    },
+    "SASI": {
+      "Firm": 420,
+      "Good": 420,
+      "Soft": 440,
+      "Heavy": 460
+    },
+    "OI": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 450,
+      "Heavy": 470
+    }
+  },
+  "10912": {
+    "NIGE": {
+      "Firm": 990,
+      "Good": 990,
+      "Soft": 1020,
+      "Heavy": 1050
+    },
+    "SEN": {
+      "Firm": 700,
+      "Good": 710,
+      "Soft": 740,
+      "Heavy": 760
+    },
+    "SASI": {
+      "Firm": 660,
+      "Good": 670,
+      "Soft": 690,
+      "Heavy": 710
+    },
+    "OI": {
+      "Firm": 680,
+      "Good": 680,
+      "Soft": 710,
+      "Heavy": 730
+    }
+  },
+  "10913": {
+    "NIGE": {
+      "Firm": 1050,
+      "Good": 1050,
+      "Soft": 1090,
+      "Heavy": 1120
+    },
+    "SEN": {
+      "Firm": 790,
+      "Good": 790,
+      "Soft": 820,
+      "Heavy": 850
+    },
+    "SASI": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 770,
+      "Heavy": 790
+    },
+    "OI": {
+      "Firm": 750,
+      "Good": 760,
+      "Soft": 790,
+      "Heavy": 810
+    }
+  },
+  "10914": {
+    "NIGE": {
+      "Firm": 2540,
+      "Good": 2530,
+      "Soft": 2770,
+      "Heavy": 2740
+    },
+    "SEN": {
+      "Firm": 2140,
+      "Good": 2140,
+      "Soft": 2380,
+      "Heavy": 2350
+    },
+    "SASI": {
+      "Firm": 1850,
+      "Good": 1850,
+      "Soft": 2060,
+      "Heavy": 2040
+    },
+    "OI": {
+      "Firm": 1910,
+      "Good": 1910,
+      "Soft": 2120,
+      "Heavy": 2100
+    }
+  },
+  "11001": {
+    "NIGE": {
+      "Firm": 850,
+      "Good": 850,
+      "Soft": 890,
+      "Heavy": 890
+    },
+    "SEN": {
+      "Firm": 520,
+      "Good": 520,
+      "Soft": 560,
+      "Heavy": 560
+    },
+    "SASI": {
+      "Firm": 490,
+      "Good": 490,
+      "Soft": 530,
+      "Heavy": 520
+    },
+    "OI": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 540,
+      "Heavy": 530
+    }
+  },
+  "11002": {
+    "NIGE": {
+      "Firm": 1110,
+      "Good": 1110,
+      "Soft": 1170,
+      "Heavy": 1170
+    },
+    "SEN": {
+      "Firm": 800,
+      "Good": 800,
+      "Soft": 860,
+      "Heavy": 860
+    },
+    "SASI": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 800,
+      "Heavy": 800
+    },
+    "OI": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 820,
+      "Heavy": 810
+    }
+  },
+  "11003": {
+    "NIGE": {
+      "Firm": 1350,
+      "Good": 1340,
+      "Soft": 1490,
+      "Heavy": 1480
+    },
+    "SEN": {
+      "Firm": 960,
+      "Good": 960,
+      "Soft": 1030,
+      "Heavy": 1030
+    },
+    "SASI": {
+      "Firm": 890,
+      "Good": 890,
+      "Soft": 960,
+      "Heavy": 950
+    },
+    "OI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 980,
+      "Heavy": 970
+    }
+  },
+  "11004": {
+    "NIGE": {
+      "Firm": 2050,
+      "Good": 2050,
+      "Soft": 2250,
+      "Heavy": 2230
+    },
+    "SEN": {
+      "Firm": 1560,
+      "Good": 1560,
+      "Soft": 1750,
+      "Heavy": 1730
+    },
+    "SASI": {
+      "Firm": 1350,
+      "Good": 1350,
+      "Soft": 1530,
+      "Heavy": 1510
+    },
+    "OI": {
+      "Firm": 1410,
+      "Good": 1410,
+      "Soft": 1580,
+      "Heavy": 1560
+    }
+  },
+  "11005": {
+    "NIGE": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 780,
+      "Heavy": 800
+    },
+    "SEN": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 440,
+      "Heavy": 460
+    },
+    "SASI": {
+      "Firm": 400,
+      "Good": 400,
+      "Soft": 420,
+      "Heavy": 430
+    },
+    "OI": {
+      "Firm": 410,
+      "Good": 410,
+      "Soft": 430,
+      "Heavy": 440
+    }
+  },
+  "11006": {
+    "NIGE": {
+      "Firm": 1070,
+      "Good": 1070,
+      "Soft": 1100,
+      "Heavy": 1120
+    },
+    "SEN": {
+      "Firm": 750,
+      "Good": 750,
+      "Soft": 780,
+      "Heavy": 800
+    },
+    "SASI": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 730,
+      "Heavy": 750
+    },
+    "OI": {
+      "Firm": 710,
+      "Good": 710,
+      "Soft": 740,
+      "Heavy": 760
+    }
+  },
+  "11007": {
+    "NIGE": {
+      "Firm": 1750,
+      "Good": 1750,
+      "Soft": 1840,
+      "Heavy": 1900
+    },
+    "SEN": {
+      "Firm": 1190,
+      "Good": 1190,
+      "Soft": 1260,
+      "Heavy": 1330
+    },
+    "SASI": {
+      "Firm": 1100,
+      "Good": 1100,
+      "Soft": 1140,
+      "Heavy": 1170
+    },
+    "OI": {
+      "Firm": 1130,
+      "Good": 1130,
+      "Soft": 1170,
+      "Heavy": 1200
+    }
+  },
+  "11101": {
+    "NIGE": {
+      "Firm": 840,
+      "Good": 840,
+      "Soft": 870,
+      "Heavy": 890
+    },
+    "SEN": {
+      "Firm": 520,
+      "Good": 520,
+      "Soft": 540,
+      "Heavy": 560
+    },
+    "SASI": {
+      "Firm": 490,
+      "Good": 490,
+      "Soft": 510,
+      "Heavy": 520
+    },
+    "OI": {
+      "Firm": 500,
+      "Good": 500,
+      "Soft": 520,
+      "Heavy": 540
+    }
+  },
+  "11102": {
+    "NIGE": {
+      "Firm": 1170,
+      "Good": 1170,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "SEN": {
+      "Firm": 850,
+      "Good": 850,
+      "Soft": 890,
+      "Heavy": 910
+    },
+    "SASI": {
+      "Firm": 790,
+      "Good": 790,
+      "Soft": 820,
+      "Heavy": 850
+    },
+    "OI": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 840,
+      "Heavy": 870
+    }
+  },
+  "11103": {
+    "NIGE": {
+      "Firm": 1360,
+      "Good": 1360,
+      "Soft": 1440,
+      "Heavy": 1500
+    },
+    "SEN": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1010,
+      "Heavy": 1040
+    },
+    "SASI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 940,
+      "Heavy": 970
+    },
+    "OI": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 960,
+      "Heavy": 990
+    }
+  },
+  "11201": {
+    "NIGE": {
+      "Firm": 740,
+      "Good": 740,
+      "Soft": 780,
+      "Heavy": 780
+    },
+    "SEN": {
+      "Firm": 410,
+      "Good": 410,
+      "Soft": 440,
+      "Heavy": 440
+    },
+    "SASI": {
+      "Firm": 390,
+      "Good": 390,
+      "Soft": 420,
+      "Heavy": 420
+    },
+    "OI": {
+      "Firm": 400,
+      "Good": 400,
+      "Soft": 430,
+      "Heavy": 430
+    }
+  },
+  "11203": {
+    "NIGE": {
+      "Firm": 1450,
+      "Good": 1450,
+      "Soft": 1630,
+      "Heavy": 1610
+    },
+    "SEN": {
+      "Firm": 1020,
+      "Good": 1020,
+      "Soft": 1100,
+      "Heavy": 1090
+    },
+    "SASI": {
+      "Firm": 960,
+      "Good": 950,
+      "Soft": 1030,
+      "Heavy": 1020
+    },
+    "OI": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1050,
+      "Heavy": 1040
+    }
+  },
+  "11301": {
+    "NIGE": {
+      "Firm": 950,
+      "Good": 950,
+      "Soft": 970,
+      "Heavy": 1000
+    },
+    "SEN": {
+      "Firm": 630,
+      "Good": 630,
+      "Soft": 650,
+      "Heavy": 670
+    },
+    "SASI": {
+      "Firm": 590,
+      "Good": 590,
+      "Soft": 610,
+      "Heavy": 630
+    },
+    "OI": {
+      "Firm": 600,
+      "Good": 600,
+      "Soft": 620,
+      "Heavy": 640
+    }
+  },
+  "11302": {
+    "NIGE": {
+      "Firm": 1050,
+      "Good": 1050,
+      "Soft": 1080,
+      "Heavy": 1110
+    },
+    "SEN": {
+      "Firm": 730,
+      "Good": 740,
+      "Soft": 760,
+      "Heavy": 790
+    },
+    "SASI": {
+      "Firm": 690,
+      "Good": 690,
+      "Soft": 710,
+      "Heavy": 730
+    },
+    "OI": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 730,
+      "Heavy": 750
+    }
+  },
+  "11303": {
+    "NIGE": {
+      "Firm": 1480,
+      "Good": 1480,
+      "Soft": 1560,
+      "Heavy": 1630
+    },
+    "SEN": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1080,
+      "Heavy": 1110
+    },
+    "SASI": {
+      "Firm": 970,
+      "Good": 970,
+      "Soft": 1000,
+      "Heavy": 1030
+    },
+    "OI": {
+      "Firm": 990,
+      "Good": 990,
+      "Soft": 1030,
+      "Heavy": 1050
+    }
+  },
+  "11401": {
+    "NIGE": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 780,
+      "Heavy": 800
+    },
+    "SEN": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 440,
+      "Heavy": 460
+    },
+    "SASI": {
+      "Firm": 400,
+      "Good": 400,
+      "Soft": 420,
+      "Heavy": 430
+    },
+    "OI": {
+      "Firm": 410,
+      "Good": 410,
+      "Soft": 430,
+      "Heavy": 440
+    }
+  },
+  "11402": {
+    "NIGE": {
+      "Firm": 1130,
+      "Good": 1170,
+      "Soft": 1190,
+      "Heavy": 1240
+    },
+    "SEN": {
+      "Firm": 630,
+      "Good": 630,
+      "Soft": 660,
+      "Heavy": 680
+    },
+    "SASI": {
+      "Firm": 590,
+      "Good": 590,
+      "Soft": 620,
+      "Heavy": 630
+    },
+    "OI": {
+      "Firm": 610,
+      "Good": 600,
+      "Soft": 620,
+      "Heavy": 640
+    }
+  },
+  "11403": {
+    "NIGE": {
+      "Firm": 1130,
+      "Good": 1130,
+      "Soft": 1160,
+      "Heavy": 1190
+    },
+    "SEN": {
+      "Firm": 810,
+      "Good": 810,
+      "Soft": 840,
+      "Heavy": 870
+    },
+    "SASI": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 790,
+      "Heavy": 810
+    },
+    "OI": {
+      "Firm": 780,
+      "Good": 780,
+      "Soft": 810,
+      "Heavy": 830
+    }
+  },
+  "11404": {
+    "NIGE": {
+      "Firm": 1850,
+      "Good": 1850,
+      "Soft": 1950,
+      "Heavy": 2020
+    },
+    "SEN": {
+      "Firm": 1290,
+      "Good": 1290,
+      "Soft": 1380,
+      "Heavy": 1450
+    },
+    "SASI": {
+      "Firm": 1160,
+      "Good": 1160,
+      "Soft": 1200,
+      "Heavy": 1250
+    },
+    "OI": {
+      "Firm": 1180,
+      "Good": 1180,
+      "Soft": 1240,
+      "Heavy": 1300
+    }
+  },
+  "11501": {
+    "NIGE": {
+      "Firm": 760,
+      "Good": 760,
+      "Soft": 780,
+      "Heavy": 800
+    },
+    "SEN": {
+      "Firm": 430,
+      "Good": 430,
+      "Soft": 450,
+      "Heavy": 460
+    },
+    "SASI": {
+      "Firm": 390,
+      "Good": 390,
+      "Soft": 410,
+      "Heavy": 420
+    },
+    "OI": {
+      "Firm": 390,
+      "Good": 400,
+      "Soft": 410,
+      "Heavy": 430
+    }
+  },
+  "11502": {
+    "NIGE": {
+      "Firm": 1040,
+      "Good": 1040,
+      "Soft": 1070,
+      "Heavy": 1090
+    },
+    "SEN": {
+      "Firm": 710,
+      "Good": 710,
+      "Soft": 730,
+      "Heavy": 760
+    },
+    "SASI": {
+      "Firm": 650,
+      "Good": 650,
+      "Soft": 670,
+      "Heavy": 690
+    },
+    "OI": {
+      "Firm": 650,
+      "Good": 660,
+      "Soft": 680,
+      "Heavy": 700
+    }
+  },
+  "11503": {
+    "NIGE": {
+      "Firm": 1020,
+      "Good": 1020,
+      "Soft": 1050,
+      "Heavy": 1070
+    },
+    "SEN": {
+      "Firm": 700,
+      "Good": 700,
+      "Soft": 730,
+      "Heavy": 760
+    },
+    "SASI": {
+      "Firm": 670,
+      "Good": 670,
+      "Soft": 700,
+      "Heavy": 720
+    },
+    "OI": {
+      "Firm": 690,
+      "Good": 690,
+      "Soft": 720,
+      "Heavy": 740
+    }
+  },
+  "11504": {
+    "NIGE": {
+      "Firm": 1290,
+      "Good": 1300,
+      "Soft": 1370,
+      "Heavy": 1430
+    },
+    "SEN": {
+      "Firm": 960,
+      "Good": 960,
+      "Soft": 990,
+      "Heavy": 1020
+    },
+    "SASI": {
+      "Firm": 890,
+      "Good": 890,
+      "Soft": 930,
+      "Heavy": 950
+    },
+    "OI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 950,
+      "Heavy": 970
+    }
+  },
+  "11605": {
+    "NIGE": {
+      "Firm": 1240,
+      "Good": 1230,
+      "Soft": 1380,
+      "Heavy": 1370
+    },
+    "SEN": {
+      "Firm": 920,
+      "Good": 920,
+      "Soft": 990,
+      "Heavy": 980
+    },
+    "SASI": {
+      "Firm": 860,
+      "Good": 860,
+      "Soft": 920,
+      "Heavy": 920
+    },
+    "OI": {
+      "Firm": 880,
+      "Good": 880,
+      "Soft": 940,
+      "Heavy": 940
+    }
+  },
+  "11612": {
+    "NIGE": {
+      "Firm": 1300,
+      "Good": 1300,
+      "Soft": 1450,
+      "Heavy": 1440
+    },
+    "SEN": {
+      "Firm": 960,
+      "Good": 960,
+      "Soft": 1030,
+      "Heavy": 1020
+    },
+    "SASI": {
+      "Firm": 890,
+      "Good": 890,
+      "Soft": 960,
+      "Heavy": 950
+    },
+    "OI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 980,
+      "Heavy": 970
+    }
+  },
+  "11703": {
+    "NIGE": {
+      "Firm": 1610,
+      "Good": 1610,
+      "Soft": 1770,
+      "Heavy": 1760
+    },
+    "SEN": {
+      "Firm": 1110,
+      "Good": 1110,
+      "Soft": 1190,
+      "Heavy": 1180
+    },
+    "SASI": {
+      "Firm": 1030,
+      "Good": 1030,
+      "Soft": 1100,
+      "Heavy": 1100
+    },
+    "OI": {
+      "Firm": 1050,
+      "Good": 1050,
+      "Soft": 1130,
+      "Heavy": 1120
+    }
+  },
+  "11709": {
+    "NIGE": {
+      "Firm": 1360,
+      "Good": 1360,
+      "Soft": 1440,
+      "Heavy": 1500
+    },
+    "SEN": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1010,
+      "Heavy": 1040
+    },
+    "SASI": {
+      "Firm": 910,
+      "Good": 910,
+      "Soft": 940,
+      "Heavy": 970
+    },
+    "OI": {
+      "Firm": 930,
+      "Good": 930,
+      "Soft": 960,
+      "Heavy": 990
+    }
+  },
+  "999999": {
+    "NIGE": {
+      "Firm": 1510,
+      "Good": 1510,
+      "Soft": 1670,
+      "Heavy": 1650
+    },
+    "SEN": {
+      "Firm": 1060,
+      "Good": 1060,
+      "Soft": 1140,
+      "Heavy": 1130
+    },
+    "SASI": {
+      "Firm": 980,
+      "Good": 980,
+      "Soft": 1050,
+      "Heavy": 1050
+    },
+    "OI": {
+      "Firm": 1000,
+      "Good": 1000,
+      "Soft": 1080,
+      "Heavy": 1070
+    }
+  }
+}

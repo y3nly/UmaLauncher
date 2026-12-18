@@ -244,11 +244,16 @@ def build_evaluation(chara, available, cm, course, style, metadata, prerequisite
         definitions.append({"id": key, "label": f"{label} {grade} > {next_grade}",
                             "description": f"Bashin gain from improving {label} aptitude from {grade} to {next_grade}."})
     rows = []
+    replacements = {}
     for sid, info in available.items():
-        if info["is_acquired"]:
+        if info["is_acquired"] or sid in learned:
             continue
         remaining_cost = 0
-        for rank in [sid, *prerequisites(sid)]:
+        lower_ranks = list(prerequisites(sid))
+        owned = learned.intersection(lower_ranks)
+        if owned:
+            replacements[str(sid)] = sorted(map(str, owned))
+        for rank in [sid, *lower_ranks]:
             rank_info = available.get(rank, {})
             if rank_info.get("is_acquired") or rank in learned:
                 continue
@@ -266,6 +271,11 @@ def build_evaluation(chara, available, cm, course, style, metadata, prerequisite
             "weather": initial.get('weather', 1) if pooled else cm["weather"],
         },
         "acquiredSkillIds": sorted(learned),
+        "skillLevels": {str(s["skill_id"]): s["level"] for s in chara["skill_array"]},
+        "replacedSkillIds": replacements,
+        "charaId": chara["card_id"] // 100,
+        "fans": chara.get("fans", 0),
+        "careerWins": chara.get("win_count", 0),
         "unacquiredSkillIds": sorted(int(row["id"]) for row in rows),
         "iterations": 2000, "collectLocationTelemetry": not pooled,
         "evaluationComparisons": comparisons,

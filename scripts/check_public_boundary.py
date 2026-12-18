@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,23 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+GLOBALSIM_HASHES = {
+    "GlobalSim-source.zip": "b2dadc1f64ffc91958673b1bbb710d23e2569121d83c12d61fa78ecfb92a0d4a",
+    "umalauncher/_assets/globalsim/race_engine_rs_v2.exe":
+        "3ede2afb58f1a232f06b3b3367725940798be698d6f8c13a144f6fd03b4daca8",
+}
+
+GLOBALSIM_FILES = {
+    f"_assets/globalsim/{name}" for name in (
+        "race_engine_rs_v2.exe", "v77-settings.json", "course_data.json",
+        "opponent_archetypes.json", "stamina_requirements.json", "LICENSE", "NOTICE",
+        "SOURCE.md", "licenses/mimalloc.txt", "licenses/mimalloc-rust.txt", "licenses/pacing-log.txt",
+    )
+}
+
 REQUIRED_SOURCE_PATHS = {
+    "GlobalSim-source.zip",
+    "umalauncher/skill_globalsim.py",
     "build_global.bat",
     "umalauncher/_assets/icon/global/connected.ico",
     "umalauncher/_assets/icon/global/connecting.ico",
@@ -22,7 +39,7 @@ REQUIRED_SOURCE_PATHS = {
     "umalauncher/_assets/trackblazer_scheduler/vendor/glpk.js-5.0.0/glpk.wasm",
     "umalauncher/_assets/trackblazer_scheduler/vendor/glpk.js-5.0.0/index.js",
     "umalauncher/_assets/training_helper/index.html",
-    "umalauncher/_assets/umasim-cli.exe",
+    *(f"umalauncher/{path}" for path in GLOBALSIM_FILES),
     "umalauncher/runtime_extensions.py",
     "umalauncher/threader_global.spec",
 }
@@ -84,6 +101,7 @@ SCANNED_SOURCE_SUFFIXES = {
 
 REQUIRED_ARCHIVE_MODULES = {
     "carrotjuicer",
+    "skill_globalsim",
     "helper_table",
     "helper_table_elements",
     "helper_theme",
@@ -112,7 +130,7 @@ REQUIRED_ARCHIVE_FILES = {
     "_assets/trackblazer_scheduler/vendor/glpk.js-5.0.0/glpk.wasm",
     "_assets/trackblazer_scheduler/vendor/glpk.js-5.0.0/index.js",
     "_assets/training_helper/index.html",
-    "_assets/umasim-cli.exe",
+    *GLOBALSIM_FILES,
     "selenium/webdriver/common/windows/selenium-manager.exe",
 }
 
@@ -138,6 +156,7 @@ FORBIDDEN_ARCHIVE_FILE_PREFIXES = (
 )
 
 FORBIDDEN_ARCHIVE_FILES = {
+    "_assets/umasim-cli.exe",
     "_assets/icon/connected.ico",
     "_assets/icon/connecting.ico",
     "_assets/icon/default.ico",
@@ -161,6 +180,13 @@ def _tracked_paths() -> set[str]:
 def _failures_for_source() -> list[str]:
     tracked = _tracked_paths()
     failures: list[str] = []
+
+    # Refresh the worker and its corresponding source together.
+    for path, expected in GLOBALSIM_HASHES.items():
+        if path.lower() in tracked:
+            with (REPO_ROOT / path).open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != expected:
+                    failures.append(f"GlobalSim distribution checksum mismatch: {path}")
 
     for path in sorted(REQUIRED_SOURCE_PATHS):
         if path.lower() not in tracked:

@@ -62,6 +62,7 @@ jobs:
         # Required.
         path: |
           umalauncher/dist/UmaLauncher-Global.exe
+          GlobalSim-source.zip
 
         # The desired behavior if no files are found using the provided path.
         # Available Options:
@@ -112,6 +113,7 @@ jobs:
         $tag = "${{ steps.release_version.outputs.tag }}"
         gh release create $tag `
           "umalauncher/dist/UmaLauncher-Global.exe" `
+          "GlobalSim-source.zip" `
           --verify-tag `
           --title $tag `
           --generate-notes
