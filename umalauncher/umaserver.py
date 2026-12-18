@@ -49,6 +49,7 @@ def training_helper_asset(filename):
     return send_from_directory(
         util.get_asset("_assets/training_helper"),
         filename,
+        mimetype="image/webp" if filename.lower().endswith(".webp") else None,
         max_age=86400,
     )
 
