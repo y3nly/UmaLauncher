@@ -46,6 +46,10 @@ REQUIRED_SOURCE_PATHS = {
 }
 
 FORBIDDEN_SOURCE_PATHS = {
+    ".github/workflows/private-app.yml",
+    "build_private.bat",
+    "scripts/sync_gm_advisor.py",
+    "umalauncher/threader_private.spec",
     "build.bat",
     "build_jp.bat",
     "build_jp_steam.bat",
@@ -66,11 +70,17 @@ FORBIDDEN_SOURCE_PREFIXES = (
     "umalauncher_private/",
 )
 
-# These are implementation identifiers from the private event-prediction and
-# Python training-simulator overlay. Avoid a generic "prediction" check because
+# Check specific private implementation identifiers, including standalone UI
+# fragments. Avoid a generic "prediction" check because
 # the public adblock source legitimately contains that English word.
 FORBIDDEN_SOURCE_TOKENS = (
     "gm_advisor",
+    "gm_rl_live",
+    "gmturnadvisor",
+    "modern-gm-rec",
+    "rl-dialog-backdrop",
+    "rl-choice-badge",
+    "ul_set_event_recommendation",
     "gm_turn_recommendation",
     "rleventrecommendation",
     "ul_set_recommendations_toggle",
@@ -100,6 +110,7 @@ SCANNED_SOURCE_SUFFIXES = {
     ".html",
     ".js",
     ".json",
+    ".md",
     ".py",
     ".spec",
     ".yaml",
@@ -174,6 +185,10 @@ FORBIDDEN_ARCHIVE_FILES = {
 }
 
 
+def _is_private_payload(path: str) -> bool:
+    return path.endswith(".npz") or Path(path).name == "event-write.key"
+
+
 def _tracked_paths() -> set[str]:
     result = subprocess.run(
         ["git", "ls-files", "-z"],
@@ -208,7 +223,7 @@ def _failures_for_source() -> list[str]:
             failures.append(f"private or retired source path is tracked: {path}")
 
     for path in sorted(tracked):
-        if any(path.startswith(prefix) for prefix in FORBIDDEN_SOURCE_PREFIXES):
+        if _is_private_payload(path) or path.startswith(FORBIDDEN_SOURCE_PREFIXES):
             failures.append(f"private or retired source path is tracked: {path}")
 
     checker_path = "scripts/check_public_boundary.py"
@@ -312,8 +327,10 @@ def _failures_for_archive(archive_path: Path) -> list[str]:
             )
 
     for path in sorted(files):
-        if path in FORBIDDEN_ARCHIVE_FILES or any(
-            path.startswith(prefix) for prefix in FORBIDDEN_ARCHIVE_FILE_PREFIXES
+        if (
+            _is_private_payload(path)
+            or path in FORBIDDEN_ARCHIVE_FILES
+            or path.startswith(FORBIDDEN_ARCHIVE_FILE_PREFIXES)
         ):
             failures.append(f"private or retired archive file is present: {path}")
 
