@@ -35,7 +35,7 @@ class RuntimeExtensions:
     def on_event_detected(self, event_data, event_titles):
         self.next_event_context = event_data
 
-    def on_event_opened(self, generation):
+    def on_event_opened(self, generation, packet=None):
         self.event_generation = generation
         self.event_context = self.next_event_context
         self.next_event_context = None
@@ -77,6 +77,12 @@ class RuntimeExtensions:
     def enrich_training_commands(self, packet, command_info):
         pass
 
+    def enrich_dashboard(self, packet, main_info):
+        pass
+
+    def enrich_event_payload(self, payload):
+        pass
+
     def configure_modern_page(self, browser):
         pass
 
@@ -84,6 +90,16 @@ class RuntimeExtensions:
         self.event_generation = None
         self.event_context = None
         self.next_event_context = None
+
+
+def configure_server(app, get_owner, parse_body):
+    """Register optional routes before the first request."""
+    pass
+
+
+def render_helper(asset_path):
+    """Return customized HTML or None to serve the bundled page directly."""
+    return None
 
 
 def get_extra_row_types():

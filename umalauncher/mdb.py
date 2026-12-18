@@ -391,6 +391,62 @@ def _reset_lazy_caches():
     _SUPPORT_CARD_RACE_BONUS_CACHE = None
 
 
+GL_SQUARE_DICT = {}
+
+
+def _query_gl_square_dict(cursor):
+    cursor.execute(
+        """
+        SELECT
+            s.id,
+            title.text,
+            effect.text,
+            s.square_type,
+            s.perf_type_1, s.perf_value_1,
+            s.perf_type_2, s.perf_value_2,
+            s.perf_type_3, s.perf_value_3,
+            s.perf_type_4, s.perf_value_4,
+            s.perf_type_5, s.perf_value_5,
+            bonus.master_bonus_type_value
+        FROM single_mode_live_square s
+        LEFT JOIN text_data title
+            ON title."index" = s.square_title_text_id
+            AND title.category = 209
+        LEFT JOIN text_data effect
+            ON effect."index" = s.master_bonus_id
+            AND effect.category = 207
+        LEFT JOIN single_mode_live_master_bonus bonus
+            ON bonus.id = s.master_bonus_id
+        """
+    )
+    squares = {}
+    token_list = constants.GL_TOKEN_LIST
+    token_count = len(token_list)
+    for row in cursor.fetchall():
+        cost = {token: 0 for token in token_list}
+        for offset in range(4, 14, 2):
+            performance_type = row[offset]
+            if 1 <= performance_type <= token_count:
+                cost[token_list[performance_type - 1]] = row[offset + 1]
+        squares[row[0]] = {
+            "name": row[1] or f"Square {row[0]}",
+            "effect": row[2] or "",
+            "type": row[3],
+            "cost": cost,
+            "song_id": row[14] if row[3] == 4 else None,
+        }
+    return squares
+
+
+def get_gl_square_dict(force=False):
+    global GL_SQUARE_DICT
+    with _MDB_CACHE_LOCK:
+        if force or not GL_SQUARE_DICT:
+            with Connection() as (_, cursor):
+                GL_SQUARE_DICT = _load_optional_query(_query_gl_square_dict, cursor, {})
+        return GL_SQUARE_DICT
+
+
 def _load_optional_query(loader, cursor, fallback):
     try:
         return loader(cursor)
@@ -423,6 +479,7 @@ def update_mdb_cache(force=False):
     global PROGRAM_ID_DICT
     global SKILL_ID_DICT
     global SINGLE_MODE_UNIQUE_CHARA_DICT
+    global GL_SQUARE_DICT
 
     with _MDB_CACHE_LOCK:
         fingerprint = _get_db_fingerprint()
@@ -447,6 +504,7 @@ def update_mdb_cache(force=False):
             program_id_dict = _query_program_id_dict(cursor)
             skill_id_dict = _query_skill_id_dict(cursor)
             unique_chara_dict = _load_optional_query(_query_single_mode_unique_chara_dict, cursor, {})
+            gl_square_dict = _load_optional_query(_query_gl_square_dict, cursor, {})
             catalog_bundle = _query_catalog_bundle(cursor)
 
         CHARA_NAME_DICT = chara_name_dict
@@ -464,6 +522,7 @@ def update_mdb_cache(force=False):
         PROGRAM_ID_DICT = program_id_dict
         SKILL_ID_DICT = skill_id_dict
         SINGLE_MODE_UNIQUE_CHARA_DICT = unique_chara_dict
+        GL_SQUARE_DICT = gl_square_dict
         _publish_query_catalogs(catalog_bundle, fingerprint)
         _reset_lazy_caches()
         _MDB_CACHE_FINGERPRINT = fingerprint

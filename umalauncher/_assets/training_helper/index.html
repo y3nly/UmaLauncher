@@ -203,7 +203,8 @@
       height: min(calc(100% - 6px), var(--event-overlay-max-height));
     }
 
-    #event-drawer {
+    #event-drawer,
+    #lesson-drawer {
       position: relative;
       display: flex;
       flex: 1 1 auto;
@@ -227,7 +228,8 @@
       pointer-events: none;
     }
 
-    #event-drawer-header {
+    #event-drawer-header,
+    #lesson-drawer > header {
       position: relative;
       z-index: 1;
       display: flex;
@@ -241,7 +243,8 @@
       background: color-mix(in srgb, var(--helper-panel) 96%, transparent);
     }
 
-    #event-drawer-title {
+    #event-drawer-title,
+    #lesson-title {
       flex: 1 1 auto;
       min-width: 0;
       overflow: hidden;
@@ -260,7 +263,8 @@
       line-height: 1;
     }
 
-    #event-content {
+    #event-content,
+    #lesson-content {
       position: relative;
       flex: 1 1 auto;
       min-width: 0;
@@ -352,6 +356,90 @@
       overflow-wrap: anywhere;
     }
 
+    .gametora-outcome.is-gl-recommended {
+      box-shadow: inset 3px 0 0 var(--gl-border);
+    }
+
+    .gametora-outcome.is-gl-scored {
+      min-width: 0;
+      border-color: var(--gl-border, var(--border));
+    }
+
+    .gametora-outcome.is-unaffordable {
+      opacity: 0.58;
+    }
+
+    .gl-debug {
+      margin-top: 8px;
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+
+    .gl-debug summary { cursor: pointer; }
+    .gl-debug p { margin: 5px 0; }
+    .gl-advice { margin-bottom: 4px; text-align: center; font-size: 13px; font-weight: 700; }
+    .gl-advice[data-action="Buy"] { color: #69d391; }
+    .gl-advice[data-action="Buy, then stop"],
+    .gl-advice[data-action="Expose and carry"],
+    .gl-advice[data-action="Carry Over"] { color: #ffd66e; }
+    .gl-advice[data-action="Stop for now"] { color: #ff9999; }
+
+    .gl-choice-after {
+      display: grid;
+      grid-template-columns: repeat(5, calc(14px + 2px + 3ch));
+      gap: 4px;
+      margin-bottom: 2px;
+      color: #fff;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .gl-choice-after span { display: flex; align-items: center; justify-content: space-between; white-space: nowrap; }
+    .gl-choice-after img { width: 14px; height: 14px; }
+    .gl-choice-after .is-spent { color: #ff9999; }
+
+    .gl-choice-effect { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .gl-choice-meta {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .gl-choice-tier {
+      margin-left: 6px;
+      color: #ffd66e;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .gl-performance-points {
+      display: flex;
+      justify-content: center;
+      gap: 4px;
+      margin: 0 0 6px;
+    }
+
+    .gl-performance-point {
+      display: flex;
+      flex: 0 0 34px;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      width: 34px;
+    }
+
+    .gl-performance-point img {
+      display: block;
+      width: 24px;
+      height: 24px;
+    }
+
+    .gl-performance-point strong {
+      color: #fff;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+
     .gametora-choice-label {
       margin-bottom: 2px;
       color: var(--muted);
@@ -404,9 +492,19 @@
       text-transform: uppercase;
     }
 
-    #event-reopen {
+    #lesson-content {
+      padding: 8px 5px;
+    }
+
+    .drawer-shortcuts {
+      display: flex;
       align-self: flex-end;
-      margin: auto 8px 8px;
+      gap: 5px;
+      margin-right: 8px;
+    }
+
+    .drawer-shortcuts button {
+      margin: 4px 0 6px;
       border-color: rgba(105, 211, 145, 0.55);
       box-shadow: 0 3px 14px rgba(0, 0, 0, 0.4);
       pointer-events: auto;
@@ -1355,10 +1453,10 @@
     }
 
     .modern-gl-token {
-      display: flex;
+      display: grid;
+      grid-template-columns: 22px minmax(0, 1fr);
       align-items: center;
-      justify-content: flex-start;
-      gap: 3px;
+      column-gap: 0;
       width: 100%;
       min-width: 0;
       height: 23px;
@@ -1366,19 +1464,20 @@
 
     .modern-gl-token img {
       display: block;
-      flex: 0 0 22px;
       width: 22px;
       height: 22px;
       object-fit: contain;
     }
 
     .modern-gl-token strong {
+      grid-column: 2;
       min-width: 0;
       color: var(--mth-text);
       font-size: 11px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
       line-height: 1;
+      text-align: center;
     }
 
     .modern-gl-token-fallback {
@@ -1667,6 +1766,7 @@
       .modern-gm-actions img { width: 9px; }
       .modern-gm-actions strong { font-size: 7px; }
     }
+    /* helper:styles */
   </style>
 </head>
 <body>
@@ -1676,6 +1776,7 @@
       <button id="open-events" type="button">Events</button>
       <button id="open-schedule" type="button" hidden>Schedule</button>
       <span class="toolbar-spacer" aria-hidden="true"></span>
+      <!-- helper:toolbar -->
       <label class="toggle-control" for="topmost-toggle">
         <input id="topmost-toggle" type="checkbox">
         <span>Top</span>
@@ -1716,7 +1817,14 @@
         </div>
       </section>
 
-      <button id="event-reopen" type="button" aria-label="Reopen event drawer" hidden>Event</button>
+      <section id="lesson-drawer" aria-labelledby="lesson-title" hidden>
+        <header><span id="lesson-title">Lessons</span><button id="lesson-collapse" type="button">Collapse</button></header>
+        <div id="lesson-content"></div>
+      </section>
+      <div class="drawer-shortcuts">
+        <button id="open-grand-live" type="button" aria-controls="lesson-drawer" hidden>Lessons</button>
+        <button id="event-reopen" type="button" aria-label="Reopen event drawer" hidden>Event</button>
+      </div>
     </section>
 
     <div id="hint-dialog-backdrop" hidden>
@@ -1729,6 +1837,7 @@
         <ul id="hint-skill-list"></ul>
       </section>
     </div>
+    <!-- helper:dialogs -->
   </div>
 
   <script>
@@ -1736,12 +1845,18 @@
       "use strict";
 
       const LOCAL_SERVER = "http://127.0.0.1:3150";
+      const helperHooks = {};
       const helperToolbar = document.getElementById("helper-toolbar");
       const dashboardScroll = document.getElementById("dashboard-scroll");
       const dashboardMount = document.getElementById("dashboard-mount");
       const scheduleButton = document.getElementById("open-schedule");
       const skillsButton = document.getElementById("open-skills");
       const eventsButton = document.getElementById("open-events");
+      const grandLiveButton = document.getElementById("open-grand-live");
+      const lessonDrawer = document.getElementById("lesson-drawer");
+      const lessonTitle = document.getElementById("lesson-title");
+      const lessonContent = document.getElementById("lesson-content");
+      const lessonCollapseButton = document.getElementById("lesson-collapse");
       const topmostToggle = document.getElementById("topmost-toggle");
       const pairToggle = document.getElementById("pair-toggle");
       const eventRegion = document.getElementById("event-region");
@@ -1764,6 +1879,8 @@
       const FRAGMENT_REWARD_RE = /\b(?:gains?|gets?) (?:a )?(?:random )?(red|blue|yellow)(?= (?:insight )?fragment\b)/i;
       const FRAGMENT_SPRITES = { red: 9040, blue: 9041, yellow: 9042 };
       const SUPPORT_CHAIN_END_RE = /^end this support card['’]s chain event[.!]?$/i;
+      const GL_TOKEN_ORDER = ["dance", "passion", "vocal", "visual", "mental"];
+      const GL_TOKEN_ABBR = { dance: "Da", passion: "Pa", vocal: "Vo", visual: "Vi", mental: "Co" };
       let hintReturnFocus = null;
       let overlaySyncFrame = null;
 
@@ -1772,6 +1889,10 @@
         gmDetailsOpen: true,
         drawerExpanded: false,
         eventActive: false,
+        grandLiveSection: null,
+        grandLiveAutoOpened: false,
+        grandLivePayload: null,
+        grandLiveDebugOpen: false,
         eventSourceAvailable: false,
         generation: -1,
         payload: null,
@@ -1874,7 +1995,7 @@
       }
 
       function syncEventOverlayClearance() {
-        if (!state.drawerExpanded || drawer.hidden) {
+        if (!state.drawerExpanded && lessonDrawer.hidden) {
           state.eventOverlayMaxHeight = null;
           if (state.eventOverlayClearance !== 0) {
             state.eventOverlayClearance = 0;
@@ -1907,9 +2028,7 @@
             maximumHeight + "px"
           );
         }
-        const clearance = state.drawerExpanded && !drawer.hidden
-          ? Math.max(0, Math.ceil(drawer.offsetHeight))
-          : 0;
+        const clearance = Math.max(0, Math.ceil(eventRegion.offsetHeight));
         if (clearance === state.eventOverlayClearance) {
           return;
         }
@@ -2253,7 +2372,8 @@
           card.className = "gametora-outcome";
           const label = `Choice ${index + 1}/${outcomes.length}`
             + (outcome.label ? ` · ${safeText(outcome.label)}` : "");
-          appendTextElement(card, "div", "gametora-choice-label", label);
+          const labelRow = appendTextElement(card, "div", "gametora-choice-label", label);
+          helperHooks.decorateChoice?.(card, labelRow, index + 1);
           const rewardLines = document.createElement("div");
           rewardLines.className = "gametora-reward-lines";
           let rewardGroup = rewardLines;
@@ -2286,10 +2406,126 @@
         parent.appendChild(list);
       }
 
+      function appendGrandLiveSuggestions(parent, payload) {
+        const payloadPoints = payload.points || {};
+        const points = GL_TOKEN_ORDER
+          .filter(token => token in payloadPoints)
+          .map(token => [token, payloadPoints[token]]);
+        const percent = value => Number.isFinite(value) ? `${Math.round(value * 100)}%` : "unknown";
+        const fragment = document.createDocumentFragment();
+        if (points.length) {
+          const pointRow = document.createElement("div");
+          pointRow.className = "gl-performance-points";
+          points.forEach(([token, value]) => {
+            const point = document.createElement("span");
+            point.className = "gl-performance-point";
+            point.setAttribute("aria-label", `${token} ${value}`);
+            const source = payload.point_icons && payload.point_icons[token];
+            if (source) {
+              const icon = document.createElement("img");
+              icon.src = source;
+              icon.alt = "";
+              point.appendChild(icon);
+            }
+            appendTextElement(point, "strong", "", value);
+            pointRow.appendChild(point);
+          });
+          fragment.appendChild(pointRow);
+        }
+        if (payload.action) {
+          const advice = appendTextElement(fragment, "div", "gl-advice", payload.action);
+          advice.dataset.action = payload.action;
+        }
+        const list = document.createElement("div");
+        list.className = "gametora-outcomes";
+        const choices = Array.isArray(payload.choices) ? payload.choices : [];
+        choices.forEach(choice => {
+          const card = document.createElement("section");
+          card.className = "gametora-outcome is-gl-scored";
+          const strength = Math.max(0, Math.min(1, Number(choice.strength) || 0));
+          let verdict = "Unaffordable";
+          if (choice.affordable) {
+            if (!choice.samples && !choice.highest) {
+              verdict = "Unrated";
+            } else if (!choice.admissible) {
+              verdict = "Avoid";
+              card.style.setProperty("--gl-border", "#ad6860");
+            } else {
+              // Weak picks are muted against the panel. Strong picks gain green saturation.
+              card.style.setProperty("--gl-border", `hsl(145, ${12 + 74 * strength}%, ${39 - 4 * strength}%)`);
+              verdict = choice.highest ? "Priority pick" : "";
+            }
+          }
+          if (choice.slot === payload.recommended_slot) {
+            card.classList.add("is-gl-recommended");
+          }
+          if (!choice.affordable) {
+            card.classList.add("is-unaffordable");
+          }
+          card.title = `Choice ${choice.slot}: ${choice.name}`;
+          card.setAttribute("aria-label", card.title);
+          const after = appendTextElement(card, "div", "gl-choice-after", "");
+          for (const [token, current] of points) {
+            const spent = choice.cost?.[token] || 0;
+            const remaining = current - spent;
+            const chip = appendTextElement(after, "span", spent ? "is-spent" : "", remaining);
+            chip.title = `${token}: ${current} − ${spent} = ${remaining}`
+              + (remaining < 0 ? ` (short by ${-remaining})` : "");
+            const source = payload.point_icons?.[token];
+            if (source) {
+              const icon = document.createElement("img");
+              icon.src = source;
+              icon.alt = token;
+              chip.prepend(icon);
+            } else {
+              chip.prepend(GL_TOKEN_ABBR[token] + " ");
+            }
+          }
+          const effect = appendTextElement(card, "div", "gl-choice-effect", choice.effect || "—");
+          effect.title = [choice.name, choice.effect].filter(Boolean).join(" · ");
+          let meta = verdict;
+          if (choice.samples) {
+            const lessons = choice.strength_label === "Relative purchase capacity";
+            const songs = choice.expected_songs - payload.songs_acquired;
+            const more = (lessons ? choice.expected_purchases - songs : songs).toFixed(1);
+            const unit = lessons ? "lesson" : "song";
+            meta += `${meta ? " · " : ""}Expected: ${more} more ${unit}${more === "1.0" ? "" : "s"}`;
+          }
+          const footer = appendTextElement(card, "div", "gl-choice-meta", meta);
+          if (choice.highest) {
+            appendTextElement(footer, "span", "gl-choice-tier", "Highest tier");
+          }
+          list.appendChild(card);
+        });
+        fragment.appendChild(list);
+        const debug = document.createElement("details");
+        debug.className = "gl-debug";
+        debug.open = state.grandLiveDebugOpen;
+        debug.addEventListener("toggle", () => { if (debug.isConnected) state.grandLiveDebugOpen = debug.open; });
+        appendTextElement(debug, "summary", "", "Why this recommendation?");
+        appendTextElement(debug, "p", "", payload.message);
+        const pick = choices.find(choice => choice.slot === payload.recommended_slot);
+        if (pick?.samples && !payload.post_live && payload.songs_acquired < payload.song_goal) {
+          const distEntries = Object.entries(pick.song_distribution || {}).sort((a, b) => b[1] - a[1]);
+          if (distEntries.length) {
+            const [total, count] = distEntries[0];
+            appendTextElement(
+              debug,
+              "p",
+              "",
+              `Most common finish: ${total} ${total === "1" ? "song" : "songs"} (${percent(count / pick.samples)} of trials). Chance of reaching ${payload.song_goal}: ${percent(pick.baseline_probability)}.`
+            );
+          }
+        }
+        fragment.appendChild(debug);
+        parent.replaceChildren(fragment);
+      }
+
       function renderFallback() {
         fallback.replaceChildren();
         const payload = state.payload && typeof state.payload === "object" ? state.payload : {};
         const currentEvent = !state.eventChain || state.eventChain.index === state.eventChain.packetIndex;
+        helperHooks.beginEvent?.(fallback, currentEvent ? payload : null);
         if (currentEvent && state.gameRewards) {
           const catalog = payload.gametoraEvent?.outcomes || [];
           const game = state.gameRewards.outcomes || [];
@@ -2364,12 +2600,15 @@
 
       function setDrawerExpanded(expanded) {
         state.drawerExpanded = Boolean(expanded && state.eventActive);
+        if (state.drawerExpanded) lessonDrawer.hidden = true;
+        const panelOpen = state.drawerExpanded || !lessonDrawer.hidden;
         drawer.hidden = !state.drawerExpanded;
         reopenButton.hidden = state.drawerExpanded || !state.eventActive;
+        grandLiveButton.hidden = !state.grandLivePayload || !lessonDrawer.hidden || state.drawerExpanded;
         eventRegion.classList.toggle("is-active", state.eventActive);
-        eventRegion.classList.toggle("is-expanded", state.drawerExpanded);
-        dashboardScroll.classList.toggle("has-event-overlay", state.drawerExpanded);
-        helperToolbar.classList.toggle("is-event-hidden", state.drawerExpanded);
+        eventRegion.classList.toggle("is-expanded", panelOpen);
+        dashboardScroll.classList.toggle("has-event-overlay", panelOpen);
+        helperToolbar.classList.toggle("is-event-hidden", panelOpen);
         syncEventOverlayClearance();
       }
 
@@ -2495,6 +2734,7 @@
             postLocal("/gm-insight-tree", String(previousOpen));
           }
         }
+        helperHooks.beforeDashboard?.();
         dashboardMount.innerHTML = typeof html === "string" ? html : "";
         const details = dashboardMount.querySelector(".modern-gm-details");
         if (details) {
@@ -2512,10 +2752,11 @@
         }
         scheduleButton.hidden = !Boolean(scheduleEnabled);
         updateDashboardStatDeltas();
-        if (state.drawerExpanded) {
+        if (state.drawerExpanded || !lessonDrawer.hidden) {
           syncEventOverlayClearance();
         }
         const helper = document.getElementById("modern-training-helper");
+        helperHooks.afterDashboard?.(helper);
         const style = helper ? getComputedStyle(helper) : null;
         const gridWidth = Number.parseFloat(
           style?.getPropertyValue("--mth-grid-width")
@@ -2582,6 +2823,58 @@
         state.chainNavigationPending = false;
         state.eventSourceAvailable = false;
         setDrawerExpanded(false);
+        return true;
+      };
+
+      function openGrandLiveDrawer() {
+        const payload = state.grandLivePayload;
+        if (!payload) {
+          return false;
+        }
+        const opening = lessonDrawer.hidden;
+        lessonDrawer.hidden = false;
+        const lessonProgress = Number.isInteger(payload.lesson_total)
+          ? `${payload.lesson_step ?? "?"}/${payload.lesson_total}`
+          : null;
+        const songCount = Number(payload.songs_acquired || 0);
+        lessonTitle.textContent = payload.post_live
+          ? "Lessons · After Grand Live"
+          : ["Lessons", lessonProgress, `Songs ${songCount}`].filter(Boolean).join(" · ");
+        appendGrandLiveSuggestions(lessonContent, payload);
+        setDrawerExpanded(false);
+        if (opening) lessonContent.scrollTop = 0;
+        return true;
+      }
+
+      window.UL_CLOSE_GL_DRAWER = function UL_CLOSE_GL_DRAWER() {
+        if (lessonDrawer.hidden) return;
+        lessonDrawer.hidden = true;
+        setDrawerExpanded(false);
+      };
+
+      window.UL_SET_GL_SUGGESTIONS = function UL_SET_GL_SUGGESTIONS(payload, purchaseConfirmed) {
+        if (!payload || typeof payload !== "object") {
+          state.grandLiveSection = null;
+          state.grandLiveAutoOpened = false;
+          state.grandLivePayload = null;
+          state.grandLiveDebugOpen = false;
+          grandLiveButton.hidden = true;
+          window.UL_CLOSE_GL_DRAWER();
+          return true;
+        }
+        if (state.grandLiveSection !== payload.section) {
+          state.grandLiveSection = payload.section;
+          state.grandLiveAutoOpened = false;
+        }
+        state.grandLivePayload = payload;
+        grandLiveButton.hidden = !lessonDrawer.hidden || state.drawerExpanded;
+        if (payload.auto_open && !state.grandLiveAutoOpened) {
+          state.grandLiveAutoOpened = true;
+          if (!state.eventActive) return openGrandLiveDrawer();
+        }
+        if (!lessonDrawer.hidden || (purchaseConfirmed && !state.eventActive)) {
+          return openGrandLiveDrawer();
+        }
         return true;
       };
 
@@ -2668,6 +2961,8 @@
         if (!response?.ok) window.skill_window_opened();
       });
       eventsButton.addEventListener("click", openEventWindow);
+      grandLiveButton.addEventListener("click", openGrandLiveDrawer);
+      lessonCollapseButton.addEventListener("click", window.UL_CLOSE_GL_DRAWER);
       scheduleButton.addEventListener("click", () => postLocal("/open-schedule-window"));
       topmostToggle.addEventListener("change", () => {
         postLocal("/topmost", String(topmostToggle.checked));
@@ -2699,6 +2994,7 @@
         }
       });
 
+      /* helper:script */
       window.addEventListener("resize", () => {
         scheduleScreenRectPost();
         scheduleOverlayClearanceSync();

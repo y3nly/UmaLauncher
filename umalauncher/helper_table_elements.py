@@ -724,6 +724,8 @@ class Preset:
             state_classes = [f"state-{state}"]
             if has_rainbow and state != "rainbow":
                 state_classes.append("state-rainbow")
+            if facility == main_info.get("highlighted_facility"):
+                state_classes.append("is-recommended")
 
             partner_html = [
                 self._render_modern_partner(partner, display_type, rainbow_glow_source)
@@ -974,12 +976,19 @@ class Preset:
             quote=True,
         )
         turn_value = html_lib.escape(str(main_info.get("turn", 0)), quote=True)
+        running_style = str(main_info.get("running_style") or "").strip().lower()
+        running_style_attr = (
+            f' data-running-style="{html_lib.escape(running_style, quote=True)}"'
+            if running_style in ("front", "pace", "late", "end")
+            else ""
+        )
+
 
         return (
             f'<div id="modern-training-helper" style="--mth-column-count:{facility_count};'
             f"--mth-facility-column:{modern_column_width}px;"
             f'--mth-grid-width:{modern_grid_width}px" data-stat-context="{stat_context}" '
-            f'data-turn="{turn_value}">'
+            f'data-turn="{turn_value}"{running_style_attr}>'
             '<header class="modern-header">'
             '<div class="modern-header-main">'
             '<div class="modern-run-meta">'
@@ -1001,6 +1010,7 @@ class Preset:
             "</main>"
             f"{lower_stage_html}"
             f"{mant_panel_html}"
+            f'{main_info.get("extra_panel_html", "")}'
             "</div>"
         )
 

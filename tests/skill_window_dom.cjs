@@ -23,6 +23,16 @@ try {
     w.skill_window_opened();
     assert.equal(open.disabled, false);
 
+    const lesson = {section: 1, action: 'Buy', points: {dance: 20}, choices: []};
+    w.UL_SET_GL_SUGGESTIONS(lesson, false);
+    const drawer = w.document.getElementById('lesson-drawer');
+    assert.equal(drawer.hidden, true);
+    w.UL_SET_GL_SUGGESTIONS(lesson, true);
+    assert.equal(drawer.hidden, false);
+    w.UL_SET_GL_SUGGESTIONS(null, false);
+    assert.equal(drawer.hidden, true);
+    assert.equal(w.document.getElementById('open-grand-live').hidden, true);
+
     const button = w.document.createElement('button');
     button.id = 'launcherRun';
     w.document.body.append(button);

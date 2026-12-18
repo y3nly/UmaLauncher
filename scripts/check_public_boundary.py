@@ -28,6 +28,7 @@ GLOBALSIM_FILES = {
 REQUIRED_SOURCE_PATHS = {
     "GlobalSim-source.zip",
     "umalauncher/skill_globalsim.py",
+    "umalauncher/grand_live.py",
     "build_global.bat",
     "umalauncher/_assets/icon/global/connected.ico",
     "umalauncher/_assets/icon/global/connecting.ico",
@@ -58,6 +59,7 @@ FORBIDDEN_SOURCE_PATHS = {
 }
 
 FORBIDDEN_SOURCE_PREFIXES = (
+    "umalauncher/umalauncher_private/",
     "umalauncher/_assets/icon/steam/",
     "umalauncher/external/",
     "umalauncher/umasim/",
@@ -68,6 +70,11 @@ FORBIDDEN_SOURCE_PREFIXES = (
 # Python training-simulator overlay. Avoid a generic "prediction" check because
 # the public adblock source legitimately contains that English word.
 FORBIDDEN_SOURCE_TOKENS = (
+    "gm_advisor",
+    "gm_turn_recommendation",
+    "rleventrecommendation",
+    "ul_set_recommendations_toggle",
+    "share_event_outcomes",
     "event_reward_parser",
     "_active_event_prediction",
     "sanitize_event_prediction",
@@ -100,6 +107,7 @@ SCANNED_SOURCE_SUFFIXES = {
 }
 
 REQUIRED_ARCHIVE_MODULES = {
+    "grand_live",
     "carrotjuicer",
     "skill_globalsim",
     "helper_table",
@@ -135,6 +143,9 @@ REQUIRED_ARCHIVE_FILES = {
 }
 
 FORBIDDEN_ARCHIVE_MODULE_ROOTS = {
+    "gm_advisor",
+    "event_prediction",
+    "training_sim",
     "event_reward_parser",
     "external",
     "global_runtime_hook",

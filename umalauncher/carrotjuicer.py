@@ -21,6 +21,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 import carrot_protocol
 import constants
 import gametora_scripts as gt_scripts
+import grand_live
 import helper_table
 import helper_theme
 import horsium
@@ -180,6 +181,7 @@ class CarrotJuicer:
         self.style = ""
 
         self.runtime_extensions = runtime_extensions.create(self)
+        self.grand_live_suggester = grand_live.GrandLiveSuggester()
         self.helper_table = helper_table.HelperTable(self)
         self._event_generation = 0
         self._active_event_generation = None
@@ -802,6 +804,9 @@ class CarrotJuicer:
         self._reset_skill_window()
         if self.training_tracker:
             self.training_tracker = None
+        suggester = getattr(self, "grand_live_suggester", None)
+        if suggester:
+            suggester.reset()
         self.open_event_window = False
         self.close_active_event_drawer()
         self._close_transients_requested = False
@@ -995,6 +1000,7 @@ class CarrotJuicer:
             payload["gametoraEvent"] = gametora_event
         if chain:
             payload["chain"] = chain
+        self.runtime_extensions.enrich_event_payload(payload)
         self.browser.execute_script(
             "return window.UL_OPEN_EVENT_DRAWER(arguments[0]);", payload
         )
@@ -1018,6 +1024,7 @@ class CarrotJuicer:
             ),
             "eventSourceAvailable": False,
         }
+        self.runtime_extensions.enrich_event_payload(payload)
         self.browser.execute_script(
             "return window.UL_OPEN_EVENT_DRAWER(arguments[0]);", payload
         )
@@ -1301,7 +1308,7 @@ class CarrotJuicer:
                 self._modern_gametora_event = None
                 self._pending_event_selection = None
                 self._event_drawer_close_pending = None
-            self.runtime_extensions.on_event_opened(generation)
+            self.runtime_extensions.on_event_opened(generation, data)
             if not self.ensure_modern_event_frame():
                 if self._active_event_generation == generation:
                     self.open_modern_event_error(
@@ -1577,10 +1584,12 @@ class CarrotJuicer:
             self.close_active_event_drawer()
         return None
 
-    def _apply_partial_helper_update(self, data):
-        helper_updates = {}
-        if "reserved_race_array" in data:
-            helper_updates["reserved_race_array"] = data["reserved_race_array"]
+    def _apply_partial_helper_update(self, data, purchase_confirmed=False):
+        helper_updates = {
+            key: data[key]
+            for key in ("reserved_race_array", "live_data_set")
+            if key in data
+        }
         venus = data.get("venus_data_set")
         if (
             isinstance(venus, dict)
@@ -1598,7 +1607,7 @@ class CarrotJuicer:
             return data
         merged = dict(self.last_helper_data)
         merged.update(helper_updates)
-        self.update_helper_table(merged)
+        self.update_helper_table(merged, purchase_confirmed)
         return merged
 
     def observe_packet(self, direction, packet):
@@ -1617,8 +1626,10 @@ class CarrotJuicer:
         if not data:
             return
 
+        self.observe_packet("response", data)
+        packet_name = str(datetime.now()).replace(":", "-") + "_packet_in.json"
         if self.threader.settings["save_packets"]:
-            self.to_json(data, str(datetime.now()).replace(":", "-") + "_packet_in.json")
+            self.to_json(data, packet_name)
 
         try:
             if "data" not in data:
@@ -1626,11 +1637,31 @@ class CarrotJuicer:
 
             data = data["data"]
             response_has_data = True
-            self.observe_packet("in", data)
             self._save_debug_response_packets(data)
 
             if "single_mode_load_common" in data:
                 data.update(data["single_mode_load_common"])
+
+            gl = self.grand_live_suggester
+            chara = data.get("chara_info") or {}
+            first_live = not gl.live or (chara.get("start_time") and chara["start_time"] != gl.training_id)
+            catalog = mdb.get_gl_square_dict() if data.get("live_data_set") is not None else {}
+            purchase_confirmed = gl.record_response(data, catalog)
+            if first_live and gl.chara.get("scenario_id") == 3 and data.get("live_data_set"):
+                gl.recover_progress(util.get_relative("packets"), packet_name, catalog)
+            if (
+                not purchase_confirmed
+                and gl.live
+                and self.active_helper_mode == self.HELPER_UI_MODERN
+                and self.browser
+            ):
+                try:
+                    self.browser.execute_script("window.UL_CLOSE_GL_DRAWER?.();")
+                except Exception:
+                    logger.opt(exception=True).debug("Could not dismiss the Lessons drawer")
+            if "live_data_set" in data and gl.live:
+                # Purchase responses may contain only the changed Live fields.
+                data["live_data_set"] = dict(gl.live)
 
             self._prepare_transient_cleanup(data)
 
@@ -1694,7 +1725,7 @@ class CarrotJuicer:
                     logger.debug(f"Helper URL: {self.helper_url}")
                     self.open_helper()
 
-                self.update_helper_table(data)
+                self.update_helper_table(data, purchase_confirmed)
                 self._sync_trackblazer_history(data, is_new_training)
 
             response_event_generation = None
@@ -1707,7 +1738,7 @@ class CarrotJuicer:
             )
 
             if "chara_info" not in data and self.last_helper_data:
-                data = self._apply_partial_helper_update(data)
+                data = self._apply_partial_helper_update(data, purchase_confirmed)
 
             self.last_data = data
         except Exception:
@@ -1730,14 +1761,16 @@ class CarrotJuicer:
             return
 
         data = self.load_request(message, is_json=is_json)
+        self.observe_packet("request", data)
         if not data:
             return
 
         if self.threader.settings["save_packets"]:
             self.to_json(data, str(datetime.now()).replace(":", "-") + "_packet_out.json")
 
-        self.observe_packet("out", data)
         self.previous_request = data
+        if self.grand_live_suggester.live:
+            self.grand_live_suggester.record_request(data, mdb.get_gl_square_dict())
 
         choice_number = None
         if isinstance(data, dict) and "choice_number" in data:
@@ -1784,7 +1817,7 @@ class CarrotJuicer:
                 "This should not happen. You may contact the developer about this issue.",
             )
 
-    def update_helper_table(self, data):
+    def update_helper_table(self, data, purchase_confirmed=False):
         if self._is_stopping():
             return
 
@@ -1799,7 +1832,7 @@ class CarrotJuicer:
             self.open_helper()
 
         if helper_mode == self.HELPER_UI_MODERN:
-            self.update_modern_dashboard(self.browser, overlay_html)
+            self.update_modern_dashboard(self.browser, overlay_html, purchase_confirmed)
         elif self.browser:
             self.browser.execute_script(
                 """
@@ -1813,13 +1846,18 @@ class CarrotJuicer:
                 self.helper_table.show_schedule_optimizer_button,
             )
 
-    def update_modern_dashboard(self, browser, dashboard_html):
+    def update_modern_dashboard(self, browser, dashboard_html, purchase_confirmed=False):
         if not (browser and dashboard_html):
             return
         dashboard_metrics = browser.execute_script(
             "return window.UL_UPDATE_DASHBOARD(arguments[0], arguments[1]);",
             dashboard_html,
             self.helper_table.show_schedule_optimizer_button,
+        )
+        browser.execute_script(
+            "return window.UL_SET_GL_SUGGESTIONS(arguments[0], arguments[1]);",
+            self.helper_table.grand_live_suggestion,
+            purchase_confirmed,
         )
         fit_signature = None
         if isinstance(dashboard_metrics, dict):

@@ -64,6 +64,7 @@ class CarrotBlenderProtocolFunctionalTests(unittest.TestCase):
     def test_grandmasters_scenario_only_response_refreshes_current_helper(self, error_box):
         juicer = carrotjuicer.CarrotJuicer.__new__(carrotjuicer.CarrotJuicer)
         juicer.threader = SimpleNamespace(settings=defaultdict(bool))
+        juicer.grand_live_suggester = carrotjuicer.grand_live.GrandLiveSuggester()
         juicer.runtime_extensions = mock.Mock()
         juicer.training_tracker = mock.Mock()
         render = mock.Mock(return_value=None)

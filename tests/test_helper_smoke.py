@@ -11,11 +11,26 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "umalauncher"))
 
 import helper_table
+import grand_live
 import helper_table_elements
 import umaserver
 
 
 class HelperAndServerFunctionalTests(unittest.TestCase):
+    def test_grand_live_lesson_purchase_updates_remaining_points(self):
+        shop = grand_live.GrandLiveSuggester()
+        catalog = {40001: dict(name="Song", effect="Perf +1", type=4, song_id=40001,
+                               cost={key: 10 if key == "dance" else 0 for key in grand_live.TOKENS})}
+        packet = dict(chara_info=dict(scenario_id=3, turn=5, start_time="test"),
+                      live_data_set=dict(live_performance_info=dict.fromkeys(grand_live.TOKENS, 20),
+                                         next_square_info_array=[dict(square_id=40001, square_num=1)]))
+        self.assertFalse(shop.record_response(packet, catalog))
+        self.assertTrue(shop.rank(packet, catalog)["choices"][0]["affordable"])
+        shop.record_request({"square_id": 40001}, catalog)
+        self.assertTrue(shop.record_response({"live_data_set": {"live_performance_info": {"dance": 10}}}, catalog))
+        self.assertEqual(shop.live["live_performance_info"]["dance"], 10)
+        self.assertEqual(shop.live["live_performance_info"]["vocal"], 20)
+
     def test_modern_grand_live_gauges_stack_below_races(self):
         setting = lambda value: types.SimpleNamespace(value=value)
         preset = helper_table_elements.Preset.__new__(

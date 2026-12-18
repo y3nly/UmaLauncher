@@ -633,6 +633,7 @@ class HelperTable:
         self.preset_dict = {}
         self.selected_preset = None
         self.show_schedule_optimizer_button = False
+        self.grand_live_suggestion = None
         self.preset_dict, self.selected_preset = self.carrotjuicer.threader.settings.get_helper_table_data()
 
     def update_presets(self, preset_dict, selected_preset):
@@ -655,6 +656,7 @@ class HelperTable:
     def create_helper_elements(self, data, last_data) -> str:
         """Creates the helper elements for the given response packet."""
         self.show_schedule_optimizer_button = False
+        self.grand_live_suggestion = None
         modern = self.carrotjuicer.get_helper_ui_mode() == self.carrotjuicer.HELPER_UI_MODERN
 
         if not _carry_over_last_packet(data, last_data, modern):
@@ -671,6 +673,13 @@ class HelperTable:
         max_energy = chara_info["max_vital"]
         fans = chara_info["fans"]
         skillpt = chara_info["skill_point"]
+
+        if modern and scenario_id == 3:
+            self.grand_live_suggestion = self.carrotjuicer.grand_live_suggester.rank(
+                data, mdb.get_gl_square_dict()
+            )
+            if self.grand_live_suggestion:
+                self.grand_live_suggestion["point_icons"] = util.get_gl_token_dict()
 
         # Select the active scenario preset before scenario command hooks or
         # extension enrichment inspect self.selected_preset.
@@ -1070,5 +1079,6 @@ class HelperTable:
 
         self.show_schedule_optimizer_button = self.selected_preset.show_schedule_optimizer_button(main_info)
         if modern:
+            self.carrotjuicer.runtime_extensions.enrich_dashboard(data, main_info)
             return self.selected_preset.generate_modern_overlay(main_info, command_info)
         return self.selected_preset.generate_overlay(main_info, command_info)

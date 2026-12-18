@@ -4,6 +4,7 @@ from flask import Flask, request, send_file, send_from_directory
 from loguru import logger
 from werkzeug.serving import make_server
 import util
+import runtime_extensions
 
 domain = "127.0.0.1"
 port = 3150
@@ -41,6 +42,9 @@ def index():
 @app.route("/training-helper")
 def training_helper():
     asset_path = util.get_asset("_assets/training_helper/index.html")
+    page = runtime_extensions.render_helper(asset_path)
+    if page is not None:
+        return page, 200, {"Cache-Control": "no-store"}
     return send_file(asset_path, mimetype="text/html", max_age=0)
 
 
@@ -187,6 +191,9 @@ def gm_insight_tree():
     if juicer:
         juicer.set_gm_insight_tree_open(bool(is_open))
     return "", 200
+
+
+runtime_extensions.configure_server(app, lambda: _get_carrotjuicer(), _parse_json_body)
 
 
 class UmaServer:

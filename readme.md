@@ -30,6 +30,10 @@ built-in updater.
 
 Settings and logs are stored in `%AppData%\Uma-Launcher-Global`.
 
+In Grand Live, open **Lessons** in the Modern helper to compare available purchases,
+remaining performance points and estimated song progress. The drawer refreshes on a
+confirmed purchase. Forecasts are estimates, not guaranteed shop rolls.
+
 The skill window defaults to Ace. Checking **Parent** opens the rating planner; unchecking it returns
 to Ace. The checkbox and CM selection are remembered. Running-style overrides and planner choices
 are retained for the current career.
