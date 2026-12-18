@@ -2439,6 +2439,11 @@
         applyHelperTheme(config.theme);
         topmostToggle.checked = Boolean(config.topmost);
         pairToggle.checked = Boolean(config.paired);
+        if (typeof config.gmDetailsOpen === "boolean") {
+          state.gmDetailsOpen = config.gmDetailsOpen;
+          const details = dashboardMount.querySelector(".modern-gm-details");
+          if (details) details.open = state.gmDetailsOpen;
+        }
 
         let configuredUrl = null;
         try {
@@ -2479,11 +2484,24 @@
         const previousScrollTop = dashboardScroll.scrollTop;
         const previousDetails = dashboardMount.querySelector(".modern-gm-details");
         const restoreDetailsFocus = previousDetails?.contains(document.activeElement);
-        if (previousDetails) state.gmDetailsOpen = previousDetails.open;
+        if (previousDetails) {
+          const previousOpen = Boolean(previousDetails.open);
+          if (previousOpen !== state.gmDetailsOpen) {
+            state.gmDetailsOpen = previousOpen;
+            postLocal("/gm-insight-tree", String(previousOpen));
+          }
+        }
         dashboardMount.innerHTML = typeof html === "string" ? html : "";
         const details = dashboardMount.querySelector(".modern-gm-details");
         if (details) {
           details.open = state.gmDetailsOpen;
+          details.addEventListener("toggle", () => {
+            if (!details.isConnected) return;
+            const nextOpen = Boolean(details.open);
+            if (nextOpen === state.gmDetailsOpen) return;
+            state.gmDetailsOpen = nextOpen;
+            postLocal("/gm-insight-tree", String(nextOpen));
+          });
           if (restoreDetailsFocus) {
             details.querySelector("summary")?.focus({preventScroll: true});
           }

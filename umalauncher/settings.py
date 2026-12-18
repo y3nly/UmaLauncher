@@ -125,6 +125,13 @@ class DefaultSettings(se.NewSettings):
             se.SettingType.BOOL,
             tab="Position"
         ),
+        "gm_insight_tree_open": se.Setting(
+            "Expand Insight Tree details",
+            "Remember whether the Grand Masters Insight Tree dropdown is expanded.",
+            True,
+            se.SettingType.BOOL,
+            hidden=True,
+        ),
         "skills_position": se.Setting(
             "Skills browser position",
             "Position of the skills browser window.",
