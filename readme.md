@@ -35,7 +35,8 @@ to Ace. The checkbox and CM selection are remembered. Running-style overrides an
 are retained for the current career.
 
 - **Ace** uses actual trainee stats, aptitudes, acquired skills, and unique level with Great mood and
-  2,000 iterations. Opening or selecting Ace, new hints, and newly acquired skills request a full
+  up to 2,000 paired GlobalSim trials. Fixed-course comparisons can stop early when the estimate
+  is precise enough. Opening or selecting Ace, new hints, and newly acquired skills request a full
   evaluation. CM/style changes wait for **Run**. Hint-level, unique-level, stat, SP, and aptitude
   changes update local costs/ratings without triggering a simulation.
 - **Parent** uses published CM values and actual trainee rating to recommend purchases toward
@@ -62,6 +63,11 @@ The green **Run** button becomes a red **Stop** during an Ace evaluation, includ
 Existing results stay visible. New skill updates in Ace queue one latest follow-up without interrupting
 the active run. Only explicit Stop or launcher shutdown terminates an evaluation; there is no time limit.
 Rating/planning work runs separately from both packet handling and the simulator.
+
+The Ace worker is a modified [GlobalSim v77](https://github.com/daftuyda/GlobalSim)
+under AGPL-3.0-only. Its [corresponding source](GlobalSim-source.zip) is also attached
+to the matching launcher release as `GlobalSim-source.zip`. Extract it and see
+`GlobalSim/BUILD.md` for build instructions. Playing only requires the launcher executable.
 
 In Parent mode, the summary reflects checked purchases. SP, projected rating, and whether SS is
 reachable update immediately in the browser using the prepared costs, rating gains, and skill groups.

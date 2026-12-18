@@ -1,3 +1,4 @@
+from loguru import logger
 from event_rewards import RewardFormatter
 
 
@@ -7,21 +8,29 @@ class RuntimeExtensions:
     def __init__(self, owner):
         self.owner = owner
         self.reward_formatter = RewardFormatter(owner)
-        if hasattr(owner, "status_name_dict"):
-            try:
-                import mdb
-                self.reward_formatter.character_name_dict = mdb.get_chara_name_dict()
-                with mdb.Connection() as (_, cursor):
-                    cursor.execute('SELECT "index", text FROM text_data WHERE category = 47')
-                    self.reward_formatter.skill_name_dict = dict(cursor.fetchall())
-                    cursor.execute('SELECT "index", text FROM text_data WHERE category = 77')
-                    self.reward_formatter.support_name_dict = dict(cursor.fetchall())
-            except Exception:
-                # Missing name data must not prevent the catalog fallback.
-                pass
+        self.refresh_name_dicts()
         self.event_context = None
         self.next_event_context = None
         self.event_generation = None
+
+    def refresh_name_dicts(self):
+        if not hasattr(self.owner, "status_name_dict"):
+            return
+        try:
+            import mdb
+
+            self.reward_formatter.character_name_dict = mdb.get_chara_name_dict()
+            self.reward_formatter.skill_name_dict = mdb.get_skill_name_dict()
+            self.reward_formatter.support_name_dict = mdb.get_support_name_dict()
+        except Exception:
+            # Missing name data must not prevent the catalog fallback.
+            logger.opt(exception=True).debug("Could not refresh reward formatter name dictionaries")
+
+    def on_mdb_refreshed(self):
+        self.refresh_name_dicts()
+
+    def on_packet(self, direction, packet):
+        pass
 
     def on_event_detected(self, event_data, event_titles):
         self.next_event_context = event_data
@@ -40,8 +49,12 @@ class RuntimeExtensions:
             self.event_context = None
 
     def on_response(self, data, generation):
-        if (generation is None or generation != self.event_generation
-                or not self.event_context or "choice_reward_array" not in data):
+        if (
+            generation is None
+            or generation != self.event_generation
+            or not self.event_context
+            or "choice_reward_array" not in data
+        ):
             return
         if self.owner.get_helper_ui_mode() != self.owner.HELPER_UI_MODERN:
             return
@@ -52,7 +65,14 @@ class RuntimeExtensions:
         )
         browser = getattr(self.owner, "browser", None)
         if event and browser and browser.alive():
-            browser.execute_script("return window.UL_SET_GAME_REWARDS(arguments[0], arguments[1]);", event, generation)
+            try:
+                browser.execute_script(
+                    "return window.UL_SET_GAME_REWARDS(arguments[0], arguments[1]);",
+                    event,
+                    generation,
+                )
+            except Exception:
+                logger.opt(exception=True).debug("Could not push game rewards to helper browser")
 
     def enrich_training_commands(self, packet, command_info):
         pass
@@ -64,6 +84,16 @@ class RuntimeExtensions:
         self.event_generation = None
         self.event_context = None
         self.next_event_context = None
+
+
+def get_extra_row_types():
+    """Return optional (enum_name, row_class, include_in_default) tuples."""
+    return ()
+
+
+def get_extra_settings():
+    """Return optional Setting definitions merged into DefaultSettings."""
+    return {}
 
 
 def get_release_config():

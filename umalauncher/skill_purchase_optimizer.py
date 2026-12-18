@@ -83,14 +83,18 @@ def purchase_tier(option: Mapping, required: Mapping, spend_remainder=True) -> s
 
 PURCHASE_TIERS = ("starred", "good skill", "good upgrade", "positive Bashin",
                   "activating green", "activating skill", "rating fallback", "SS padding")
+_PURCHASE_TIER_INDEX = {tier: index for index, tier in enumerate(PURCHASE_TIERS)}
+_RATING_ORDER_TIERS = frozenset({"activating green", "activating skill", "rating fallback"})
 
 
 def purchase_order(option: Mapping, required_order: Mapping) -> tuple:
     tier = option["tier"]
-    value = (int(option["gain"]) / int(option["cost"])
-             if tier in {"activating green", "activating skill", "rating fallback"}
-             else max(0.0, float(option.get("cm_value", 0))))
-    return (PURCHASE_TIERS.index(tier), required_order.get(option["group_id"], 0),
+    if tier in _RATING_ORDER_TIERS:
+        cost = int(option["cost"])
+        value = int(option["gain"]) / cost if cost > 0 else 0.0
+    else:
+        value = max(0.0, float(option.get("cm_value", 0)))
+    return (_PURCHASE_TIER_INDEX[tier], required_order.get(option["group_id"], 0),
             -value, int(option["skill_id"]))
 
 
@@ -152,22 +156,28 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
     def rating_bounds(groups):
         # Maximum possible rating with each remaining SP capacity. Required
         # ranks and mutually exclusive ranks are honored in every bound.
-        bounds = [[0] * (budget + 1) for _ in range(len(groups) + 1)]
+        max_capacity = min(
+            budget,
+            sum((max((o["cost"] if o else 0) for o in grp) if grp else 0) for grp in groups),
+        )
+        bounds = [[0] * (max_capacity + 1) for _ in range(len(groups) + 1)]
         for index in range(len(groups) - 1, -1, -1):
             check_cancelled()
             following = bounds[index + 1]
-            bound = [-10**9] * (budget + 1)
+            bound = [-10**9] * (max_capacity + 1)
             for option in groups[index]:
                 cost, gain = (option["cost"], option["gain"]) if option else (0, 0)
-                for capacity in range(cost, budget + 1):
-                    bound[capacity] = max(bound[capacity], gain + following[capacity - cost])
+                for capacity in range(cost, max_capacity + 1):
+                    candidate = gain + following[capacity - cost]
+                    if candidate > bound[capacity]:
+                        bound[capacity] = candidate
             bounds[index] = bound
-        return bounds
+        return bounds, max_capacity
 
     check_cancelled()
     groups = group_choices()
-    bounds = rating_bounds(groups)
-    ss_without_exceptions = bounds[0][budget] >= needed_gain
+    bounds, max_capacity = rating_bounds(groups)
+    ss_without_exceptions = bounds[0][max_capacity] >= needed_gain
     ss_exception = False
     if not ss_without_exceptions:
         has_blacklist = any(option.get("blacklisted") and not option.get("ss_only")
@@ -180,9 +190,9 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
             if not (has_inherited if allow_inherited else has_blacklist):
                 continue
             exception_groups = group_choices(True, allow_inherited)
-            exception_bounds = rating_bounds(exception_groups)
-            if exception_bounds[0][budget] >= needed_gain:
-                groups, bounds = exception_groups, exception_bounds
+            exception_bounds, exception_cap = rating_bounds(exception_groups)
+            if exception_bounds[0][exception_cap] >= needed_gain:
+                groups, bounds, max_capacity = exception_groups, exception_bounds, exception_cap
                 ss_exception = True
                 break
     require_ss = ss_without_exceptions or ss_exception
@@ -191,24 +201,50 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
         states = {(0, 0): _State(Priority(), (), 0)}
         for index, options in enumerate(groups):
             check_cancelled()
+            if not states:
+                break
+            following = bounds[index + 1]
+            choices = []
+            for option in options:
+                if option is None:
+                    choices.append((None, None, 0, 0))
+                    continue
+                priority = purchase_priority(option, spend_remainder)
+                if (not enforce_ss and option["group_id"] not in required
+                        and not priority.worth_buying()):
+                    continue
+                choices.append((option, priority, option["cost"], option["gain"]))
             candidates = {}
-            choices = [(option, purchase_priority(option, spend_remainder)
-                        if option else Priority()) for option in options]
             for state_index, ((spent, _rating), state) in enumerate(states.items()):
                 if state_index % 256 == 0:
                     check_cancelled()
-                for option, priority in choices:
-                    if (option and option["group_id"] not in required and not enforce_ss
-                            and not priority.worth_buying()):
-                        continue
-                    total = spent + (option["cost"] if option else 0)
+                sp = state.priority
+                for option, priority, cost, opt_gain in choices:
+                    total = spent + cost
                     if total > budget:
                         continue
-                    gain = state.gain + (option["gain"] if option else 0)
-                    if enforce_ss and gain + bounds[index + 1][budget - total] < needed_gain:
-                        continue
-                    combined = Priority(*(a + b for a, b in zip(state.priority, priority)))
-                    picked = state.choices + ((option,) if option else ())
+                    gain = state.gain + opt_gain
+                    if enforce_ss:
+                        rem = budget - total
+                        if gain + following[rem if rem <= max_capacity else max_capacity] < needed_gain:
+                            continue
+                    if option is None:
+                        combined = sp
+                        picked = state.choices
+                    else:
+                        combined = Priority(
+                            sp[0] + priority[0],
+                            sp[1] + priority[1],
+                            sp[2] + priority[2],
+                            sp[3] + priority[3],
+                            sp[4] + priority[4],
+                            sp[5] + priority[5],
+                            sp[6] + priority[6],
+                            sp[7] + priority[7],
+                            sp[8] + priority[8],
+                            sp[9] + priority[9],
+                        )
+                        picked = state.choices + (option,)
                     key = (total, min(needed_gain, gain) if enforce_ss else 0)
                     existing = candidates.get(key)
                     if (existing is None or combined > existing.priority
@@ -216,9 +252,14 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
                                 and _skill_ids(picked) < _skill_ids(existing.choices))):
                         candidates[key] = _State(combined, picked, gain)
             states = _prune_states(candidates, check_cancelled)
+        eligible = [
+            (key, state) for key, state in states.items()
+            if not enforce_ss or state.gain >= needed_gain
+        ]
+        if not eligible:
+            return (0, 0), _State(Priority(), (), 0)
         return max(
-            ((key, state) for key, state in states.items()
-             if not enforce_ss or state.gain >= needed_gain),
+            eligible,
             key=lambda item: (item[1].priority, -item[0][0],
                               tuple(-sid for sid in _skill_ids(item[1].choices))),
         )
@@ -226,5 +267,5 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
     (spent, _rating), state = optimize(False)
     if require_ss and state.gain < needed_gain:
         (spent, _rating), state = optimize(True)
-    return PurchasePlan(state.choices, spent, state.gain, bounds[0][budget],
+    return PurchasePlan(state.choices, spent, state.gain, bounds[0][max_capacity],
                         ss_without_exceptions, ss_exception)

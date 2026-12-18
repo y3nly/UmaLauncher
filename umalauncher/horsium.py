@@ -3,8 +3,10 @@
 # and, in the case of multiple windows, which one is the one we want to use
 # Each open window will be an instance of a custom class.
 # Interacting with the browser will be done through this class.
+import json
 import os
 import shutil
+import socket
 import traceback
 import time
 import threading
@@ -16,10 +18,12 @@ from subprocess import CREATE_NO_WINDOW
 import psutil
 import win32con
 import win32gui
+import win32process
 from loguru import logger
 from selenium.common.exceptions import (
     NoSuchElementException,
     NoSuchFrameException,
+    NoSuchWindowException,
     StaleElementReferenceException,
     WebDriverException,
 )
@@ -37,10 +41,8 @@ from selenium.webdriver.firefox.webdriver import WebDriver as FirefoxWebDriver
 from selenium.webdriver.firefox.service import Service as FirefoxService
 from selenium.webdriver.edge.service import Service as EdgeService
 from selenium.webdriver.chrome.service import Service as ChromeService
-from selenium.common.exceptions import NoSuchWindowException
 from urllib3.exceptions import ReadTimeoutError
 import util
-import socket
 
 _DRIVER_REAPER_QUEUE = queue.Queue()
 _DRIVER_REAPER_THREAD = None
@@ -49,12 +51,23 @@ _DRIVER_REAPER_STOP = object()
 _DRIVER_REAPER_STOPPING = False
 _DRIVER_CLEANUP_THREADS = set()
 _DRIVER_CLEANUP_LOCK = threading.Lock()
+_PROFILE_LOCK = threading.Lock()
+_RESERVED_PROFILES = set()
+_CHROMIUM_PROCESS_NAMES = frozenset({"chrome.exe", "msedge.exe", "chromium.exe", "brave.exe"})
+_DRIVER_EXIT_WAIT_SECONDS = 1.5
+_DRIVER_TERMINATE_WAIT_SECONDS = 1.0
 ADBLOCK_RULES_CACHE = None
 ADBLOCK_MINIMUM_DOMAIN_COUNT = 1_000
 WEBDRIVER_COMMAND_TIMEOUT = 10.0
 MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 1
+AUTOMATIC_RECOVERY_RESET_SECONDS = 60.0
+AUTOMATIC_RECOVERY_COOLDOWN_SECONDS = 120.0
 PAGE_NAVIGATION_TIMEOUT = 5.0
 PAGE_NAVIGATION_POLL_INTERVAL = 0.1
+
+
+class FrameOperationTimeoutError(TimeoutError):
+    """Raised when a child iframe times out while the top-level page remains healthy."""
 
 
 def set_browser_version(options: ArgOptions, settings):
@@ -147,6 +160,252 @@ def get_bundled_blocklist():
     logger.info(f"Loaded {len(ADBLOCK_RULES_CACHE)} bundled ad blocklist rules.")
     return ADBLOCK_RULES_CACHE
 
+def _normalize_profile_path(profile_dir):
+    return os.path.normcase(os.path.abspath(str(profile_dir).strip().strip('"')))
+
+
+def _extract_user_data_dir(cmdline):
+    if not cmdline:
+        return None
+    for index, arg in enumerate(cmdline):
+        if not isinstance(arg, str):
+            continue
+        lower = arg.lower()
+        if lower.startswith("--user-data-dir="):
+            value = arg.split("=", 1)[1].strip().strip('"')
+            return _normalize_profile_path(value) if value else None
+        if lower == "--user-data-dir" and index + 1 < len(cmdline):
+            value = str(cmdline[index + 1]).strip().strip('"')
+            return _normalize_profile_path(value) if value else None
+    return None
+
+
+def _get_live_chromium_profile_pids(extra_browser_names=()):
+    """Return ``{normalized_profile_dir: set(pids)}`` for running Chromium processes."""
+    allowed_names = _CHROMIUM_PROCESS_NAMES
+    if extra_browser_names:
+        allowed_names = allowed_names | {
+            str(name).lower() for name in extra_browser_names if name
+        }
+    profiles = {}
+    try:
+        iterator = psutil.process_iter(["pid", "name", "cmdline"])
+    except Exception:
+        return profiles
+    for proc in iterator:
+        try:
+            name = (proc.info.get("name") or "").lower()
+            if name not in allowed_names:
+                continue
+            profile_key = _extract_user_data_dir(proc.info.get("cmdline"))
+            if profile_key:
+                profiles.setdefault(profile_key, set()).add(proc.info["pid"])
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+        except Exception:
+            continue
+    return profiles
+
+
+def _collect_driver_browser_pids(driver, profile_dir=None, extra_browser_names=()):
+    """Collect browser PIDs associated with a WebDriver session."""
+    pids = set()
+    if driver is None:
+        return pids
+    try:
+        caps = getattr(driver, "capabilities", None)
+        if isinstance(caps, dict) and caps.get("moz:processID"):
+            pids.add(int(caps["moz:processID"]))
+    except Exception:
+        pass
+    try:
+        service_proc = getattr(getattr(driver, "service", None), "process", None)
+        service_pid = getattr(service_proc, "pid", None)
+        if service_pid:
+            for child in psutil.Process(service_pid).children(recursive=False):
+                if (child.name() or "").lower() != "conhost.exe":
+                    pids.add(child.pid)
+    except Exception:
+        pass
+    if profile_dir:
+        norm_profile = _normalize_profile_path(profile_dir)
+        live_profiles = _get_live_chromium_profile_pids(extra_browser_names)
+        pids.update(live_profiles.get(norm_profile, ()))
+    return pids
+
+
+def _reserve_chromium_slot(profile, base_port, max_port, extra_browser_names=()):
+    """Atomically reserve the first port/profile slot not owned, listening, or in use."""
+    live_profiles = _get_live_chromium_profile_pids(extra_browser_names)
+    with _PROFILE_LOCK:
+        for port in range(base_port, max_port):
+            per_port_profile = profile + f"_p{port}"
+            norm_profile = _normalize_profile_path(per_port_profile)
+            if norm_profile in _RESERVED_PROFILES:
+                continue
+            if norm_profile in live_profiles:
+                continue
+            if _is_port_open(port):
+                continue
+            _RESERVED_PROFILES.add(norm_profile)
+            return port, per_port_profile, norm_profile
+    raise RuntimeError(f"No free debug port available between {base_port} and {max_port}")
+
+
+def _release_chromium_profile(profile_key):
+    if not profile_key:
+        return
+    with _PROFILE_LOCK:
+        _RESERVED_PROFILES.discard(profile_key)
+
+
+def _clear_chromium_crash_flag(profile_dir):
+    """Sanitize Chromium Preferences before launch so reopening stays clean."""
+    prefs_path = os.path.join(profile_dir, "Default", "Preferences")
+    if not os.path.isfile(prefs_path):
+        return
+    try:
+        with open(prefs_path, "r", encoding="utf-8") as handle:
+            prefs = json.load(handle)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        # A truncated/empty Preferences file (e.g. from an interrupted shutdown)
+        # makes ChromeDriver fail with "cannot parse internal JSON template".
+        try:
+            os.remove(prefs_path)
+            logger.warning(f"Removed corrupted Chromium Preferences file: {prefs_path}")
+        except OSError:
+            logger.debug(
+                f"Could not remove corrupted Chromium Preferences {prefs_path}:\n"
+                f"{traceback.format_exc()}"
+            )
+        return
+    except Exception:
+        logger.debug(
+            f"Could not read Chromium Preferences {prefs_path}:\n"
+            f"{traceback.format_exc()}"
+        )
+        return
+
+    try:
+        profile = prefs.get("profile") if isinstance(prefs, dict) else None
+        if not isinstance(profile, dict):
+            return
+        changed = False
+        if profile.get("exit_type") != "Normal":
+            profile["exit_type"] = "Normal"
+            changed = True
+        if profile.get("exited_cleanly") is not True:
+            profile["exited_cleanly"] = True
+            changed = True
+        image_exceptions = (
+            profile.get("content_settings", {})
+            .get("exceptions", {})
+            .get("images")
+        )
+        if isinstance(image_exceptions, dict):
+            for key in ("https://[*.]gametora.com,*", "http://[*.]gametora.com,*"):
+                entry = image_exceptions.get(key)
+                if isinstance(entry, dict) and entry.get("setting") == 2:
+                    del image_exceptions[key]
+                    changed = True
+        if changed:
+            tmp_path = f"{prefs_path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as handle:
+                json.dump(prefs, handle)
+            os.replace(tmp_path, prefs_path)
+    except Exception:
+        logger.debug(
+            f"Could not clear Chromium crash flag in {prefs_path}:\n"
+            f"{traceback.format_exc()}"
+        )
+
+
+def _reap_driver_processes(
+    browser_pids=(),
+    service_pid=None,
+    profile_dir=None,
+    extra_browser_names=(),
+    wait_timeout=_DRIVER_EXIT_WAIT_SECONDS,
+):
+    """Ensure retired browser and driver processes exit instead of leaking hidden zombies."""
+    target_pids = {int(pid) for pid in browser_pids if pid}
+    if service_pid:
+        target_pids.add(int(service_pid))
+    if profile_dir:
+        norm_profile = _normalize_profile_path(profile_dir)
+        target_pids.update(
+            _get_live_chromium_profile_pids(extra_browser_names).get(norm_profile, ())
+        )
+    if not target_pids:
+        return
+
+    def _collect_live(pids):
+        live = []
+        seen = set()
+        for pid in pids:
+            if pid in seen or pid == os.getpid():
+                continue
+            try:
+                proc = psutil.Process(pid)
+                if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                    continue
+                seen.add(pid)
+                live.append(proc)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        return live
+
+    procs = _collect_live(target_pids)
+    if not procs:
+        return
+
+    try:
+        _, alive = psutil.wait_procs(procs, timeout=max(0.0, wait_timeout))
+    except Exception:
+        alive = _collect_live(target_pids)
+
+    if not alive:
+        return
+
+    # Include any remaining child processes (e.g. renderers/network services)
+    # before escalating to terminate -> kill.
+    expanded = []
+    seen_pids = set()
+    for proc in alive:
+        try:
+            for child in proc.children(recursive=True):
+                if child.pid not in seen_pids and child.pid != os.getpid():
+                    seen_pids.add(child.pid)
+                    expanded.append(child)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+        if proc.pid not in seen_pids and proc.pid != os.getpid():
+            seen_pids.add(proc.pid)
+            expanded.append(proc)
+
+    for proc in expanded:
+        try:
+            proc.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+
+    try:
+        _, still_alive = psutil.wait_procs(expanded, timeout=_DRIVER_TERMINATE_WAIT_SECONDS)
+    except Exception:
+        still_alive = [p for p in expanded if p.is_running()]
+
+    for proc in still_alive:
+        try:
+            proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            pass
+    if still_alive:
+        try:
+            psutil.wait_procs(still_alive, timeout=0.5)
+        except Exception:
+            pass
+
+
 def chromium_setup(service, options_class, driver_class, profile, helper_url, settings, binary_path=None, base_port=9222, max_port=9229):
     service.creation_flags = CREATE_NO_WINDOW
     options = options_class()
@@ -156,41 +415,55 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
 
     options.page_load_strategy = 'eager'
 
+    extra_browser_names = ()
     if binary_path:
         options.binary_location = binary_path
+        extra_browser_names = (os.path.basename(binary_path),)
 
-    # Find first free port
-    for port in range(base_port, max_port):
-        if not _is_port_open(port):
-            break
-    else:
-        raise RuntimeError(f"No free debug port available between {base_port} and {max_port}")
+    port, per_port_profile, profile_key = _reserve_chromium_slot(
+        profile,
+        base_port,
+        max_port,
+        extra_browser_names=extra_browser_names,
+    )
 
-    # Use per-port profile folder to avoid conflicts if same profile used multiple times
-    per_port_profile = profile + f"_p{port}"
-    # Chromium writes indexed extension rules beside the manifest.
-    artwork_filter = os.path.join(per_port_profile, "local_artwork_filter")
-    os.makedirs(artwork_filter, exist_ok=True)
-    for filename in ("manifest.json", "rules.json"):
-        shutil.copyfile(
-            util.get_asset(f"_assets/local_artwork_filter/{filename}"),
-            os.path.join(artwork_filter, filename),
+    browser = None
+    try:
+        _clear_chromium_crash_flag(per_port_profile)
+        # Chromium writes indexed rules beside the manifest; isolate them per profile.
+        artwork_filter = os.path.join(per_port_profile, "local_artwork_filter")
+        os.makedirs(artwork_filter, exist_ok=True)
+        for filename in ("manifest.json", "rules.json"):
+            shutil.copyfile(
+                util.get_asset(f"_assets/local_artwork_filter/{filename}"),
+                os.path.join(artwork_filter, filename),
+            )
+
+        options.add_argument(f"--user-data-dir={per_port_profile}")
+        options.add_argument(f"--remote-debugging-port={port}")
+        options.add_experimental_option("useAutomationExtension", False) # Disable browser being controlled warning
+        options.add_experimental_option("excludeSwitches", ["enable-automation"]) # Disable browser being controlled warning
+        options.add_argument("--disable-web-security") # Disable CORS protections
+        options.add_argument("--hide-crash-restore-bubble")
+
+        if not settings['enable_browser_override']:
+            options.add_argument("--app=about:blank")
+
+        browser = driver_class(service=service, options=options)
+        service_pid = getattr(getattr(service, "process", None), "pid", None)
+        browser_pids = _collect_driver_browser_pids(
+            browser,
+            profile_dir=per_port_profile,
+            extra_browser_names=extra_browser_names,
         )
+        browser._ul_profile_key = profile_key
+        browser._ul_profile_dir = per_port_profile
+        browser._ul_service_pid = service_pid
+        browser._ul_browser_pids = set(browser_pids)
+        browser._ul_extra_browser_names = extra_browser_names
 
-    options.add_argument(f"--user-data-dir={per_port_profile}")
-    options.add_argument(f"--remote-debugging-port={port}")
-    options.add_experimental_option("useAutomationExtension", False) # Disable browser being controlled warning
-    options.add_experimental_option("excludeSwitches", ["enable-automation"]) # Disable browser being controlled warning
-    options.add_argument("--disable-web-security") # Disable CORS protections
-
-    if not settings['enable_browser_override']:
-        # Install the filter before loading a page that can request artwork.
-        options.add_argument("--app=about:blank")
-
-    browser = driver_class(service=service, options=options)
-
-    # List of patterns to block
-    blocked_urls = [
+        # List of patterns to block
+        blocked_urls = [
         # Header bidding / prebid
         "*://*.presage.io/*",
         "*://presage.io/*",
@@ -295,38 +568,53 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         "*://*.outbrain.com/*",
     ]
 
-    blocked_urls.extend(get_bundled_blocklist())
-    blocked_urls = list(dict.fromkeys(blocked_urls))
+        blocked_urls.extend(get_bundled_blocklist())
+        blocked_urls = list(dict.fromkeys(blocked_urls))
 
-    try:
         browser.webextension.install(path=artwork_filter)
         browser.execute_cdp_cmd("Network.enable", {})
-        browser.execute_cdp_cmd("Network.setBlockedURLs", {"urls": blocked_urls})
-        browser.get(helper_url)
-    except Exception:
-        browser.quit()
-        raise
+        browser.execute_cdp_cmd(
+            "Network.setBlockedURLs",
+            {"urls": blocked_urls}
+        )
 
-    # Browser startup, CDP configuration, and an explicit initial navigation
-    # can legitimately take longer than an ordinary runtime command. Apply the
-    # short deadline only after initialization so a stalled dashboard script
-    # cannot freeze the packet thread without making startup brittle.
-    browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
+        browser.get(helper_url)
+
+        # Browser startup, CDP configuration, and an explicit initial navigation
+        # can legitimately take longer than an ordinary runtime command. Apply the
+        # short deadline only after initialization so a stalled dashboard script
+        # cannot freeze the packet thread without making startup brittle.
+        browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
+    except Exception:
+        service_pid = getattr(getattr(service, "process", None), "pid", None)
+        browser_pids = set(getattr(browser, "_ul_browser_pids", ())) if browser is not None else set()
+        if browser is not None:
+            try:
+                browser.quit()
+            except Exception:
+                pass
+        _reap_driver_processes(
+            browser_pids=browser_pids,
+            service_pid=service_pid,
+            profile_dir=per_port_profile,
+            extra_browser_names=extra_browser_names,
+        )
+        _release_chromium_profile(profile_key)
+        raise
 
     logger.debug(f"Chromium started on debug port {port} using profile {per_port_profile}")
     return browser
 
-def chrome_setup(helper_url, settings):
-    driver_path = None
-    if settings['enable_browser_override']:
-        new_path = settings['browser_custom_driver']
-        if new_path:
-            driver_path = new_path
-    
-    binary_path = None
-    if settings['enable_browser_override']:
-        binary_path = settings['browser_custom_binary']
+def _get_custom_browser_paths(settings):
+    if not settings["enable_browser_override"]:
+        return None, None
+    driver_path = settings["browser_custom_driver"] or None
+    binary_path = settings["browser_custom_binary"] or None
+    return driver_path, binary_path
 
+
+def chrome_setup(helper_url, settings):
+    driver_path, binary_path = _get_custom_browser_paths(settings)
     logger.debug(f"Chrome driver path: {driver_path}")
     logger.debug(f"Chrome binary path: {binary_path}")
 
@@ -337,17 +625,23 @@ def chrome_setup(helper_url, settings):
         profile=util.get_appdata("chr_profile"),
         helper_url=helper_url,
         settings=settings,
-        binary_path=binary_path
+        binary_path=binary_path,
     )
 
+
 def edge_setup(helper_url, settings):
+    driver_path, binary_path = _get_custom_browser_paths(settings)
+    logger.debug(f"Edge driver path: {driver_path}")
+    logger.debug(f"Edge binary path: {binary_path}")
+
     return chromium_setup(
-        service=EdgeService(),
+        service=EdgeService(executable_path=driver_path) if driver_path else EdgeService(),
         options_class=EdgeOptions,
         driver_class=EdgeWebDriver,
         profile=util.get_appdata("edg_profile"),
         helper_url=helper_url,
-        settings=settings
+        settings=settings,
+        binary_path=binary_path,
     )
 
 BROWSER_LIST = {
@@ -381,11 +675,13 @@ class BrowserWindow:
         rect=None,
         run_at_launch=None,
         window_title=None,
+        allow_auto_recovery=True,
     ):
         self.url = url
         self.threader = threader
         self.settings = threader.settings
         self.window_title = window_title
+        self._allow_auto_recovery = bool(allow_auto_recovery)
         self._driver_lock = threading.RLock()
         self.driver: RemoteWebDriver = None
         self.active_tab_handle = None
@@ -394,10 +690,17 @@ class BrowserWindow:
         self.browser_name = "Auto"
         self.latest_error = ""
         self.last_foreground_hwnd = None
+        self._last_context_active = False
+        self._cached_hwnd = 0
+        self._browser_pids = set()
+        self._page_title = None
         self._opening_tab = False
         self._started_session = False
+        self._ever_opened = False
         self._automatic_recovery_attempts = 0
         self._recovery_stop_logged = False
+        self._session_started_at = None
+        self._recovery_exhausted_at = None
         
         self.ensure_tab_open()
 
@@ -523,18 +826,33 @@ class BrowserWindow:
                     self._retire_driver()
 
             if self._started_session:
+                if not getattr(self, "_allow_auto_recovery", True):
+                    return False
                 if (
                     self._automatic_recovery_attempts
                     >= MAX_AUTOMATIC_RECOVERY_ATTEMPTS
                 ):
-                    if not self._recovery_stop_logged:
-                        logger.error(
-                            "Automatic browser recovery stopped after one "
-                            "replacement session"
-                        )
-                        self._recovery_stop_logged = True
-                    return False
+                    exhausted_at = getattr(self, "_recovery_exhausted_at", None)
+                    now = time.monotonic()
+                    if (
+                        exhausted_at is not None
+                        and (now - exhausted_at) >= AUTOMATIC_RECOVERY_COOLDOWN_SECONDS
+                    ):
+                        self._automatic_recovery_attempts = 0
+                        self._recovery_stop_logged = False
+                        self._recovery_exhausted_at = None
+                    else:
+                        if exhausted_at is None:
+                            self._recovery_exhausted_at = now
+                        if not self._recovery_stop_logged:
+                            logger.error(
+                                "Automatic browser recovery paused after exhausting "
+                                "recovery attempts; will retry after cooldown"
+                            )
+                            self._recovery_stop_logged = True
+                        return False
                 self._automatic_recovery_attempts += 1
+                self._recovery_exhausted_at = None
                 logger.warning("Starting one automatic browser recovery session")
 
             self._started_session = True
@@ -556,11 +874,14 @@ class BrowserWindow:
                 return
 
             self.active_tab_handle = self.driver.window_handles[0]
+            self._ever_opened = True
             self.driver.switch_to.window(self.active_tab_handle)
             self._opening_tab = True
             try:
                 self.run_script_at_launch()
+                self._capture_window_identity()
                 self.last_window_rect = self.driver.get_window_rect()
+                self._session_started_at = time.monotonic()
             except Exception:
                 logger.error(
                     "Failed to initialize browser session:\n"
@@ -646,11 +967,23 @@ class BrowserWindow:
                             and page_state.get("ready") is True
                             and urls_match(page_state.get("url", ""), self.url)
                         ):
+                            session_started_at = getattr(self, "_session_started_at", None)
+                            if (
+                                self._automatic_recovery_attempts > 0
+                                and session_started_at is not None
+                                and (time.monotonic() - session_started_at)
+                                >= AUTOMATIC_RECOVERY_RESET_SECONDS
+                            ):
+                                self._automatic_recovery_attempts = 0
+                                self._recovery_stop_logged = False
+                                self._recovery_exhausted_at = None
                             # Do not replay func after an error: several browser
                             # actions click or mutate state and are not idempotent.
                             return run_action_once()
 
                     if self.ensure_tab_open() is False:
+                        if not self._ever_opened:
+                            break
                         return None
                     if self.driver:
                         return run_action_once()
@@ -658,42 +991,110 @@ class BrowserWindow:
             util.show_warning_box("Uma Launcher: Unable to reach browser.", f"Webbrowser is unable to open.<br><br>If this problem persists, try restarting your computer<br>or selecting a different browser in the preferences.<br><br>Extra info:<br>{self.latest_error}")
         return wrapper
 
-    def get_browser_pid(self):
-        with self._driver_lock:
-            if self.driver is not None and 'moz:processID' in self.driver.capabilities:
-                return self.driver.capabilities['moz:processID']
+    def _capture_window_identity(self):
+        """Record this browser's OS process IDs and title for paired-window matching."""
+        pids = set()
+        page_title = None
+        driver = self.driver
+        if driver is not None:
+            try:
+                caps = getattr(driver, "capabilities", None)
+                if isinstance(caps, dict) and caps.get("moz:processID"):
+                    pids.add(int(caps["moz:processID"]))
+            except Exception:
+                pass
+            try:
+                service_proc = getattr(getattr(driver, "service", None), "process", None)
+                service_pid = getattr(service_proc, "pid", None)
+                if service_pid:
+                    for child in psutil.Process(service_pid).children(recursive=False):
+                        if (child.name() or "").lower() != "conhost.exe":
+                            pids.add(child.pid)
+            except Exception:
+                pass
+            if not getattr(self, "window_title", None):
+                try:
+                    title = driver.title
+                    if isinstance(title, str) and title.strip():
+                        page_title = title.strip()
+                except Exception:
+                    pass
+        self._browser_pids = pids
+        self._page_title = page_title
 
-        browsers = ['chrome.exe', 'msedge.exe', 'chromium.exe']
-        if self.settings['enable_browser_override'] and self.settings['browser_custom_binary']:
-            browsers.append( os.path.basename(self.settings['browser_custom_binary'])  )
-        # Chromium-based (chrome/edge) browsers should be launched with the --app= flag.
-        # The app flag isn't passed to custom browser binaries, so we check for that later
-        for process in psutil.process_iter():
+    def _get_any_window_hwnd(self):
+        """Find this browser window's HWND by explicit title, cached PID, or page title."""
+        if getattr(self, "window_title", None) or "training-event-helper" in getattr(self, "url", ""):
+            hwnd = self.get_helper_hwnd()
+            if hwnd:
+                return hwnd
+
+        cached_hwnd = getattr(self, "_cached_hwnd", 0)
+        if cached_hwnd and win32gui.IsWindow(cached_hwnd) and win32gui.IsWindowVisible(cached_hwnd):
+            return cached_hwnd
+
+        pids = getattr(self, "_browser_pids", None) or set()
+        page_title = getattr(self, "_page_title", None)
+        matches = []
+
+        def collect(candidate, _extra):
+            if not win32gui.IsWindowVisible(candidate):
+                return
+            if pids:
+                try:
+                    _, pid = win32process.GetWindowThreadProcessId(candidate)
+                    if pid in pids and win32gui.GetWindowText(candidate):
+                        matches.append(candidate)
+                        return
+                except Exception:
+                    pass
+            if page_title and page_title in win32gui.GetWindowText(candidate):
+                matches.append(candidate)
+
+        if pids or page_title:
+            win32gui.EnumWindows(collect, None)
+        self._cached_hwnd = matches[0] if matches else 0
+        return self._cached_hwnd
+
+    def owns_hwnd(self, hwnd, foreground_pid=None):
+        """Return True if ``hwnd`` belongs to this open UmaLauncher browser window."""
+        if not hwnd or not self.driver:
+            return False
+        if getattr(self, "window_title", None) or "training-event-helper" in getattr(self, "url", ""):
+            if hwnd == self.get_helper_hwnd():
+                return True
+        pids = getattr(self, "_browser_pids", None)
+        if pids and foreground_pid and foreground_pid in pids:
+            return True
+        page_title = getattr(self, "_page_title", None)
+        if page_title:
             try:
-                if process.name() in browsers:
-                    if f'--app={self.url}' in process.cmdline():
-                        return process.pid
-            except Exception as e:
-                logger.warning( "Error getting browser PID:" )
-                logger.warning(traceback.format_exc())
-        # If we didn't find a process with the --app= flag (likely a custom browser binary), try to find it by looking for the webdriver flag
-        for process in psutil.process_iter():
-            try:
-                if (process.name() in browsers
-                    and '--test-type=webdriver' in process.cmdline()
-                    and process.parent().name() not in browsers):
-                    # Look for the top-level browser process only (it's what has the window)
-                    return process.pid
-            except Exception as e:
-                logger.warning( "Error getting browser PID:" )
-                logger.warning(traceback.format_exc())
-        logger.warning("Could not get browser PID!")
-        return None
+                if page_title in win32gui.GetWindowText(hwnd):
+                    self._cached_hwnd = hwnd
+                    if foreground_pid:
+                        if pids is None:
+                            self._browser_pids = {foreground_pid}
+                        else:
+                            pids.add(foreground_pid)
+                    return True
+            except Exception:
+                pass
+        return False
 
     def get_helper_hwnd(self):
         target_title = getattr(self, "window_title", None) or self.DEFAULT_HELPER_TITLE
+        cached_hwnd = getattr(self, "_cached_hwnd", 0)
+        if (
+            cached_hwnd
+            and win32gui.IsWindow(cached_hwnd)
+            and win32gui.IsWindowVisible(cached_hwnd)
+            and target_title in win32gui.GetWindowText(cached_hwnd)
+        ):
+            return cached_hwnd
+
         hwnd = win32gui.FindWindow(None, target_title)
         if hwnd and win32gui.IsWindowVisible(hwnd):
+            self._cached_hwnd = hwnd
             return hwnd
 
         matches = []
@@ -706,7 +1107,8 @@ class BrowserWindow:
                 matches.append(candidate)
 
         win32gui.EnumWindows(collect, None)
-        return matches[0] if matches else 0
+        self._cached_hwnd = matches[0] if matches else 0
+        return self._cached_hwnd
 
     def focus(self):
         """Restore and activate this browser window without creating a new tab."""
@@ -723,7 +1125,7 @@ class BrowserWindow:
                 )
 
         try:
-            hwnd = self.get_helper_hwnd()
+            hwnd = self._get_any_window_hwnd()
             if not hwnd:
                 return False
             if win32gui.IsIconic(hwnd):
@@ -746,19 +1148,22 @@ class BrowserWindow:
 
     def set_topmost(self, is_topmost):
         """Updates whether the helper should remain above other windows."""
-        self.settings["browser_topmost"] = is_topmost
+        if self.settings["browser_topmost"] != is_topmost:
+            self.settings["browser_topmost"] = is_topmost
 
     def set_pair(self, is_paired):
         """Updates whether the helper follows the game's focus state."""
-        self.settings["browser_pair"] = is_paired
+        if self.settings["browser_pair"] != is_paired:
+            self.settings["browser_pair"] = is_paired
 
-    def enforce_z_order(self):
+    def enforce_z_order(self, companion_windows=()):
         """
         Keeps topmost and game-pairing behavior independent.
 
-        Pairing minimizes the helper when focus leaves the game/helper context,
-        and restores it when focus returns to the game. Top keeps the helper
-        above other windows regardless of pairing.
+        Pairing minimizes the helper when focus leaves the game and UmaLauncher
+        window context (including Event, Skill, and Schedule helper windows),
+        and restores it when focus returns. Top keeps the helper above other
+        windows regardless of pairing.
         """
         try:
             helper_hwnd = self.get_helper_hwnd()
@@ -770,19 +1175,39 @@ class BrowserWindow:
             foreground_hwnd = win32gui.GetForegroundWindow()
             is_minimized = win32gui.IsIconic(helper_hwnd)
 
-            # Transition Detection
-            # We need to capture the previous state locally before we update self.last_foreground_hwnd
-            previous_hwnd = self.last_foreground_hwnd
-            just_switched_to_game = (foreground_hwnd == game_hwnd) and (previous_hwnd != game_hwnd)
-            focus_changed = (previous_hwnd != foreground_hwnd)
-
-            # Update Global Tracker
-            self.last_foreground_hwnd = foreground_hwnd
+            is_companion_active = False
+            if foreground_hwnd and foreground_hwnd not in (game_hwnd, helper_hwnd):
+                try:
+                    _, foreground_pid = win32process.GetWindowThreadProcessId(foreground_hwnd)
+                except Exception:
+                    foreground_pid = 0
+                if foreground_pid == os.getpid():
+                    is_companion_active = True
+                else:
+                    for companion in companion_windows:
+                        if companion is not None and companion.owns_hwnd(
+                            foreground_hwnd, foreground_pid
+                        ):
+                            is_companion_active = True
+                            break
 
             is_context_active = (
                 foreground_hwnd == game_hwnd
                 or foreground_hwnd == helper_hwnd
+                or is_companion_active
             )
+
+            # Transition Detection
+            # Capture previous state locally before updating trackers.
+            previous_hwnd = self.last_foreground_hwnd
+            was_context_active = getattr(self, "_last_context_active", False)
+            just_entered_context = is_context_active and not was_context_active
+            focus_changed = (previous_hwnd != foreground_hwnd)
+
+            # Update Global Trackers
+            self.last_foreground_hwnd = foreground_hwnd
+            self._last_context_active = is_context_active
+
             is_pair_mode = self.settings["browser_pair"]
 
             if is_pair_mode:
@@ -793,7 +1218,7 @@ class BrowserWindow:
 
                 # Don't immediately undo a manual minimize performed from the helper.
                 if (
-                    just_switched_to_game
+                    just_entered_context
                     and is_minimized
                     and previous_hwnd != helper_hwnd
                 ):
@@ -870,10 +1295,38 @@ class BrowserWindow:
                 switch_when_available
             )
             return operation(driver)
+        except ReadTimeoutError as exc:
+            # A stalled third-party iframe (e.g. GameTora) can time out even
+            # while the local Modern helper page stays responsive. Probe the
+            # top-level page so ensure_focus does not tear down a healthy window.
+            top_level_healthy = False
+            try:
+                driver.switch_to.default_content()
+                page_state = driver.execute_script(self.PAGE_SENTINEL_SCRIPT)
+                top_level_healthy = (
+                    isinstance(page_state, dict)
+                    and page_state.get("ready") is True
+                    and urls_match(page_state.get("url", ""), self.url)
+                )
+            except Exception:
+                top_level_healthy = False
+            if top_level_healthy:
+                raise FrameOperationTimeoutError(
+                    f"Frame operation timed out in {frame_reference!r} "
+                    "while top-level helper page remained healthy"
+                ) from exc
+            raise
         finally:
             # Do not let a successful or failing iframe operation leak its
-            # browsing context into the next dashboard command.
-            driver.switch_to.default_content()
+            # browsing context into the next dashboard command, and do not
+            # mask the original error if the browser has already disconnected.
+            try:
+                driver.switch_to.default_content()
+            except Exception:
+                logger.debug(
+                    "Could not restore top-level frame context:\n"
+                    f"{traceback.format_exc()}"
+                )
 
     @ensure_focus
     def run_in_frame(self, frame_reference, operation, timeout=10):
@@ -902,6 +1355,11 @@ class BrowserWindow:
     @ensure_focus
     def fit_modern_table_width(self, dashboard_metrics=None):
         """Fit the helper to the fixed Modern table without moving it."""
+        # Do not call set_window_rect while minimized (e.g. hidden by Pair mode):
+        # ChromeDriver unminimizes and pops the window to the front.
+        hwnd = self.get_helper_hwnd()
+        if hwnd and win32gui.IsIconic(hwnd):
+            return False
         metrics = dashboard_metrics
         if not (
             isinstance(metrics, dict)
@@ -935,6 +1393,8 @@ class BrowserWindow:
                 """
             )
         rect = self.driver.get_window_rect()
+        if rect.get("x", 0) <= -10666 and rect.get("y", 0) <= -10666:
+            return False
         frame_width = max(
             0.0,
             float(rect["width"]) - float(metrics["innerWidth"]),
@@ -992,6 +1452,7 @@ class BrowserWindow:
             self.driver = None
             self.active_tab_handle = None
         if driver is None:
+            self._cached_hwnd = 0
             return
         # A replacement helper may be created immediately after close()
         # returns. Modern has an explicit title and Legacy has a distinct
@@ -1010,6 +1471,9 @@ class BrowserWindow:
                     "Could not hide retiring browser window:\n"
                     f"{traceback.format_exc()}"
                 )
+        self._cached_hwnd = 0
+        self._browser_pids = set()
+        self._page_title = None
         retire_driver(
             driver,
             close_tab=True,
@@ -1026,6 +1490,9 @@ class BrowserWindow:
             driver = self.driver
             self.driver = None
             self.active_tab_handle = None
+            self._cached_hwnd = 0
+            self._browser_pids = set()
+            self._page_title = None
         retire_driver(driver)
 
 
@@ -1037,28 +1504,54 @@ def quit_one_driver(
     rect_callback=None,
 ):
     logger.debug(f"Closing driver in thread {threading.get_ident()}")
+    profile_key = getattr(driver, "_ul_profile_key", None) if driver else None
+    profile_dir = getattr(driver, "_ul_profile_dir", None) if driver else None
+    extra_browser_names = getattr(driver, "_ul_extra_browser_names", ()) if driver else ()
+    service_pid = getattr(driver, "_ul_service_pid", None) if driver else None
+    if driver and not service_pid:
+        service_pid = getattr(getattr(getattr(driver, "service", None), "process", None), "pid", None)
+    browser_pids = set(getattr(driver, "_ul_browser_pids", ())) if driver else set()
     if driver:
-        if close_tab:
+        browser_pids.update(
+            _collect_driver_browser_pids(
+                driver,
+                profile_dir=profile_dir,
+                extra_browser_names=extra_browser_names,
+            )
+        )
+
+    try:
+        if driver:
+            if close_tab:
+                try:
+                    if active_tab_handle in driver.window_handles:
+                        driver.switch_to.window(active_tab_handle)
+                        last_window_rect = driver.get_window_rect()
+                        if window is not None and last_window_rect:
+                            window.last_window_rect = last_window_rect
+                        if rect_callback is not None and last_window_rect:
+                            try:
+                                rect_callback(last_window_rect)
+                            except Exception:
+                                logger.debug(
+                                    f"WebDriver rect callback failed:\n{traceback.format_exc()}"
+                                )
+                        driver.close()
+                except Exception:
+                    logger.debug(f"WebDriver tab cleanup failed:\n{traceback.format_exc()}")
             try:
-                if active_tab_handle in driver.window_handles:
-                    driver.switch_to.window(active_tab_handle)
-                    last_window_rect = driver.get_window_rect()
-                    if window is not None and last_window_rect:
-                        window.last_window_rect = last_window_rect
-                    if rect_callback is not None and last_window_rect:
-                        try:
-                            rect_callback(last_window_rect)
-                        except Exception:
-                            logger.debug(
-                                f"WebDriver rect callback failed:\n{traceback.format_exc()}"
-                            )
-                    driver.close()
+                driver.quit()
             except Exception:
-                logger.debug(f"WebDriver tab cleanup failed:\n{traceback.format_exc()}")
-        try:
-            driver.quit()
-        except Exception:
-            logger.debug(f"WebDriver cleanup failed:\n{traceback.format_exc()}")
+                logger.debug(f"WebDriver cleanup failed:\n{traceback.format_exc()}")
+    finally:
+        if driver:
+            _reap_driver_processes(
+                browser_pids=browser_pids,
+                service_pid=service_pid,
+                profile_dir=profile_dir,
+                extra_browser_names=extra_browser_names,
+            )
+        _release_chromium_profile(profile_key)
     logger.debug(f"Finished closing driver in thread {threading.get_ident()}")
 
 

@@ -50,6 +50,11 @@ DISPLAY_TYPE_TEXT = 0
 DISPLAY_TYPE_SKILL = 1
 DISPLAY_TYPE_ANOTHER_EVENT_SKILL = 2
 
+_COLOR_TAG_RE = re.compile(r"</?color[^>]*>")
+
+# Maps display_id -> (template_or_spec, kind, tone).
+# Keeping template, kind, and tone together guarantees no defined display_id
+# can silently fall through to "unknown".
 EVENT_CHOICE_REWARD_META = {
     1: ("{0} +{1}", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_PARAMETER, EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_NONE)),
     2: ("{0} -{1}", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_PARAMETER, EFFECT_VALUE_TYPE_VALUE, EFFECT_VALUE_TYPE_NONE)),
@@ -90,22 +95,51 @@ EVENT_CHOICE_REWARD_META = {
     40: ("Become {0} (Prevented by {1})", DISPLAY_TYPE_TEXT, (EFFECT_VALUE_TYPE_CHARACTER_EFFECT, EFFECT_VALUE_TYPE_CHARACTER_EFFECT, EFFECT_VALUE_TYPE_NONE)),
 }
 
+_REWARD_KINDS = {
+    **{did: "parameter" for did in (1, 2, 3, 13, 14, 19, 20, 21, 22, 23, 34, 38, 39)},
+    **{did: "bond" for did in (4, 5, 11, 27, 28, 29, 30, 35, 36)},
+    **{did: "skill" for did in (6, 7, 8, 31, 32)},
+    **{did: "status" for did in (9, 10, 15, 16, 37, 40)},
+    12: "event",
+    17: "restriction",
+    18: "restriction",
+    24: "fragment",
+}
+
+_REWARD_TONES = {
+    **{did: "hint" for did in (6, 31, 32)},
+    **{
+        did: "positive"
+        for did in (1, 3, 4, 5, 9, 10, 11, 13, 14, 15, 16, 19, 23, 24, 27, 28, 29, 30, 39)
+    },
+    **{
+        did: "negative"
+        for did in (2, 12, 17, 18, 20, 34, 35, 36, 37, 38, 40)
+    },
+}
+
 
 class RewardFormatter:
     def __init__(self, owner):
         self.status_name_dict = getattr(owner, "status_name_dict", {})
         self.skill_name_dict = getattr(owner, "skill_name_dict", {})
         self.character_name_dict = getattr(owner, "character_name_dict", {})
-        self.support_name_dict = {}
+        self.support_name_dict = getattr(owner, "support_name_dict", {})
 
     def format_event(self, data, context, owned_statuses=()):
         choices = (context.get("event_contents_info") or {}).get("choice_array") or []
         if isinstance(choices, dict):
             choices = [choices]
-        ids = [choice.get("gain_select_id_index") for choice in choices]
-        if (not ids or any(type(value) is not int for value in ids)
-                or sorted(ids) != list(range(1, len(ids) + 1))):
+        if not isinstance(choices, list) or any(not isinstance(choice, dict) for choice in choices):
             return None
+        ids = [choice.get("gain_select_id_index") for choice in choices]
+        if (
+            not ids
+            or any(type(value) is not int for value in ids)
+            or sorted(ids) != list(range(1, len(ids) + 1))
+        ):
+            return None
+
         grouped = {index: [] for index in range(1, len(ids) + 1)}
         for reward in data.get("choice_reward_array") or []:
             if not isinstance(reward, dict) or reward.get("select_index") not in grouped:
@@ -113,6 +147,8 @@ class RewardFormatter:
             if not isinstance(reward.get("gain_param_array"), list):
                 return None
             grouped[reward["select_index"]].append(reward)
+
+        owned_set = set(owned_statuses) if owned_statuses else ()
         outcomes = [None] * len(ids)
         for index, choice_id in enumerate(ids, 1):
             variants = grouped[index]
@@ -122,18 +158,24 @@ class RewardFormatter:
             for number, variant in enumerate(variants, 1):
                 if len(variants) > 1:
                     lines.append({"text": f"Branch {number}", "outcomeNumber": number})
-                parts = [self._format_reward_part(effect, owned_statuses) for effect in variant["gain_param_array"]
-                         if isinstance(effect, dict)]
+                parts = [
+                    self.format_reward_part(effect, owned_set)
+                    for effect in variant["gain_param_array"]
+                    if isinstance(effect, dict)
+                ]
                 # Unknown effect codes must not replace a useful catalog description.
                 if any(part["kind"] == "unknown" for part in parts):
                     lines = []
                     break
                 lines.extend(parts or [{"text": "No visible rewards"}])
             if lines:
-                outcomes[choice_id - 1] = {"label": "In-game possible rewards" if len(variants) > 1 else "In-game rewards", "lines": lines}
+                outcomes[choice_id - 1] = {
+                    "label": "In-game possible rewards" if len(variants) > 1 else "In-game rewards",
+                    "lines": lines,
+                }
         return {"outcomes": outcomes} if any(outcomes) else None
 
-    def _format_reward_part(self, effect, owned_statuses):
+    def format_reward_part(self, effect, owned_statuses=()):
         display_id = _safe_int(effect.get("display_id"))
         effect_value_0 = _safe_int(effect.get("effect_value_0"), default=0)
         effect_value_1 = _safe_int(effect.get("effect_value_1"), default=0)
@@ -142,19 +184,9 @@ class RewardFormatter:
         metadata = EVENT_CHOICE_REWARD_META.get(display_id)
         if metadata is not None and (display_id != 24 or effect_value_0 in GODDESS_COLORS):
             values = (effect_value_0, effect_value_1, effect_value_2)
-            tone = "neutral"
-            if display_id in (6, 31, 32):
-                tone = "hint"
-            elif display_id in (
-                1, 3, 4, 5, 9, 10, 11, 13, 14, 15, 16, 19,
-                23, 24, 27, 28, 29, 30, 39,
-            ):
-                tone = "positive"
-            elif display_id in (2, 12, 17, 18, 20, 34, 35, 36, 37, 38, 40):
-                tone = "negative"
             reward_part = {
                 "kind": _reward_kind(display_id),
-                "tone": tone,
+                "tone": _REWARD_TONES.get(display_id, "neutral"),
                 "text": self._format_event_choice_reward_text(metadata, values),
             }
             if display_id in (9, 37, 40) and effect_value_0 in owned_statuses:
@@ -169,6 +201,9 @@ class RewardFormatter:
             "tone": "neutral",
             "text": self._format_unknown_effect(display_id, effect_value_0, effect_value_1, effect_value_2),
         }
+
+    # Preserve internal name for callers/subclasses that referenced it.
+    _format_reward_part = format_reward_part
 
     def _format_event_choice_reward_text(self, metadata, values):
         if isinstance(metadata, str):
@@ -205,73 +240,61 @@ class RewardFormatter:
             return [self._format_effect_value(EFFECT_VALUE_TYPE_SKILL, values[0])]
 
         if display_type == DISPLAY_TYPE_ANOTHER_EVENT_SKILL:
-            highlights = []
-            for value_type, value in zip(value_types, values):
-                if value_type == EFFECT_VALUE_TYPE_SKILL and value:
-                    highlights.append(self._format_effect_value(EFFECT_VALUE_TYPE_SKILL, value))
-            return highlights
+            return [
+                self._format_effect_value(EFFECT_VALUE_TYPE_SKILL, value)
+                for value_type, value in zip(value_types, values)
+                if value_type == EFFECT_VALUE_TYPE_SKILL and value
+            ]
 
         return []
 
     def _format_effect_value(self, value_type, value):
         if value_type == EFFECT_VALUE_TYPE_NONE:
             return ""
-
         if value_type == EFFECT_VALUE_TYPE_VALUE:
             return str(value)
-
         if value_type == EFFECT_VALUE_TYPE_PARAMETER:
             return PARAMETER_NAMES.get(value, f"Param {value}")
-
         if value_type == EFFECT_VALUE_TYPE_CHARACTER:
-            return (self._name_from_dict(self.character_name_dict, value)
-                    or self._name_from_dict(self.support_name_dict, value)
-                    or f"Character {value}")
-
+            return (
+                self._name_from_dict(self.character_name_dict, value)
+                or self._name_from_dict(self.support_name_dict, value)
+                or f"Character {value}"
+            )
         if value_type == EFFECT_VALUE_TYPE_SKILL:
             return self._name_from_dict(self.skill_name_dict, value) or f"Skill {value}"
-
         if value_type == EFFECT_VALUE_TYPE_CHARACTER_EFFECT:
             return self._name_from_dict(self.status_name_dict, value) or f"Status {value}"
-
         if value_type == EFFECT_VALUE_TYPE_TRAINING:
             return TRAINING_NAMES.get(value, f"Training {value}")
-
         if value_type == EFFECT_VALUE_TYPE_TURN:
             return f"Turn {value}"
-
         if value_type == EFFECT_VALUE_TYPE_SCENARIO_LIVE_PERFORMANCE:
-            return LIVE_PERFORMANCE_NAMES.get(
-                value,
-                f"Grand Live performance {value}",
-            )
-
+            return LIVE_PERFORMANCE_NAMES.get(value, f"Grand Live performance {value}")
         if value_type == EFFECT_VALUE_TYPE_SCENARIO_VENUS_SPIRIT:
-            return GODDESS_COLORS[value]
-
+            return GODDESS_COLORS.get(value, f"Goddess {value}")
         if value_type == EFFECT_VALUE_TYPE_SCENARIO_LEGEND_BUFF_GAUGE:
             return f"Legend buff gauge {value}"
-
         return str(value)
 
     def _format_unknown_effect(self, display_id, effect_value_0, effect_value_1, effect_value_2):
-        values = [effect_value_0, effect_value_1, effect_value_2]
-        values = [value for value in values if value]
+        values = [value for value in (effect_value_0, effect_value_1, effect_value_2) if value]
         value_text = ", ".join(str(value) for value in values) if values else "0"
         return f"Effect {display_id}: {value_text}"
 
-    def _name_from_dict(self, name_dict, key):
+    @staticmethod
+    def _name_from_dict(name_dict, key):
         if key in name_dict:
             return name_dict[key]
-
         string_key = str(key)
         if string_key in name_dict:
             return name_dict[string_key]
-
         return None
 
 
 def _safe_int(value, default=None):
+    if isinstance(value, bool):
+        return default
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -279,27 +302,10 @@ def _safe_int(value, default=None):
 
 
 def _reward_kind(display_id):
-    if display_id in (1, 2, 3, 13, 14, 19, 20, 21, 22, 23, 34, 38, 39):
-        return "parameter"
-
-    if display_id in (4, 5, 11, 27, 28, 29, 30, 35, 36):
-        return "bond"
-
-    if display_id in (6, 7, 8, 31, 32):
-        return "skill"
-
-    if display_id in (9, 10, 15, 16, 37, 40):
-        return "status"
-
-    if display_id == 24:
-        return "fragment"
-
-    return "unknown"
+    return _REWARD_KINDS.get(display_id, "unknown")
 
 
 def _clean_template_text(text):
     text = text.replace("\\n", " ")
-    text = re.sub(r"</?color[^>]*>", "", text)
+    text = _COLOR_TAG_RE.sub("", text)
     return " ".join(text.split())
-
-

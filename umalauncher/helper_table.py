@@ -2,10 +2,10 @@ import copy
 import traceback
 
 from loguru import logger
+import constants
 import grand_masters
 import mdb
 import util
-import constants
 from helper_table_defaults import RowTypes
 
 MISSING_CHARACTER_IMAGE = (
@@ -21,6 +21,8 @@ UNIQUE_SKILL_FAN_ONLY_SCENARIOS = (2,)
 UNIQUE_SKILL_REDUCED_FAN_CHARAS = (1046, 1052, 1098)
 UNIQUE_SKILL_DIRECTOR_BOND = 60
 
+_STAT_KEYS = tuple(set(constants.COMMAND_ID_TO_KEY.values()))
+
 
 def get_unique_skill_warning(chara_id, scenario_id, turn, fans, eval_dict):
     if scenario_id not in UNIQUE_SKILL_DIRECTOR_SCENARIOS + UNIQUE_SKILL_FAN_ONLY_SCENARIOS:
@@ -31,7 +33,7 @@ def get_unique_skill_warning(chara_id, scenario_id, turn, fans, eval_dict):
     fan_required = 60_000 if chara_id in UNIQUE_SKILL_REDUCED_FAN_CHARAS else 70_000
     fan_missing = max(0, fan_required - fans)
     director_required = scenario_id in UNIQUE_SKILL_DIRECTOR_SCENARIOS
-    director_bond = eval_dict.get(102).starting_bond if 102 in eval_dict else 0
+    director_bond = eval_dict[102].starting_bond if 102 in eval_dict else 0
 
     if not fan_missing and (not director_required or director_bond >= UNIQUE_SKILL_DIRECTOR_BOND):
         return None
@@ -59,35 +61,32 @@ def get_modern_g1_races(races):
     for race in races or ():
         if not isinstance(race, dict):
             continue
-        program_id = race.get('program_id')
+        program_id = race.get("program_id")
         if isinstance(program_id, bool) or not isinstance(program_id, int):
             continue
         try:
             program_data = mdb.get_program_id_data(program_id)
             if not program_data:
                 continue
-            base_program_id = program_data.get('base_program_id') or 0
+            base_program_id = program_data.get("base_program_id") or 0
             display_program_id = base_program_id or program_id
             display_data = (
                 mdb.get_program_id_data(base_program_id)
-                if base_program_id else program_data
+                if base_program_id
+                else program_data
             )
-            if (
-                program_data.get('race_permission') == 5
-                or (
-                    display_data
-                    and display_data.get('race_permission') == 5
-                )
+            if program_data.get("race_permission") == 5 or (
+                display_data and display_data.get("race_permission") == 5
             ):
                 # Finale packets contain one program for every supported
                 # distance/track variant. None of them are useful as the
                 # day's optional G1 recommendation, so hide the whole rail.
                 return []
-            if not display_data or display_data.get('race_grade') != 100:
+            if not display_data or display_data.get("race_grade") != 100:
                 continue
             if display_program_id in seen_programs:
                 continue
-            thumbnail_id = display_data.get('race_thumbnail_id')
+            thumbnail_id = display_data.get("race_thumbnail_id")
         except Exception:
             logger.error(
                 f"Could not resolve Modern G1 race {program_id}:\n"
@@ -106,17 +105,19 @@ def get_modern_g1_races(races):
         })
     return g1_races
 
-def get_modern_unity_partner_state(partner_id, command, team_eval_dict):
+
+def get_modern_unity_partner_state(partner_id, command, team_eval_dict, unity_sets=None):
     """Return only the Unity Cup states that matter for Modern's portraits."""
-    unity_partners = set(command.get('guide_event_partner_array') or ())
-    spirit_partners = set(command.get('soul_event_partner_array') or ())
-    extreme_partners = set(command.get('sp_soul_event_partner_array') or ())
+    if unity_sets is None:
+        unity_partners = set(command.get("guide_event_partner_array") or ())
+        spirit_partners = set(command.get("soul_event_partner_array") or ())
+        extreme_partners = set(command.get("sp_soul_event_partner_array") or ())
+    else:
+        unity_partners, spirit_partners, extreme_partners = unity_sets
+
     entry = team_eval_dict.get(partner_id) or {}
-    soul_threshold_id = entry.get('soul_threshold_id')
-    useful_unity = (
-        partner_id in unity_partners
-        and entry.get('soul_event_state') == 0
-    )
+    soul_threshold_id = entry.get("soul_threshold_id")
+    useful_unity = partner_id in unity_partners and entry.get("soul_event_state") == 0
 
     unity_charge = None
     if useful_unity and isinstance(soul_threshold_id, int):
@@ -126,141 +127,503 @@ def get_modern_unity_partner_state(partner_id, command, team_eval_dict):
     spirit_burst = partner_id in spirit_partners
     extreme_burst = partner_id in extreme_partners
     return {
-        'unity': useful_unity,
-        'near_ready': useful_unity and soul_threshold_id == 4,
-        'unity_charge': unity_charge,
-        'spirit_burst': spirit_burst,
-        'extreme_burst': extreme_burst,
-        'show_npc': useful_unity or spirit_burst or extreme_burst,
+        "unity": useful_unity,
+        "near_ready": useful_unity and soul_threshold_id == 4,
+        "unity_charge": unity_charge,
+        "spirit_burst": spirit_burst,
+        "extreme_burst": extreme_burst,
+        "show_npc": useful_unity or spirit_burst or extreme_burst,
     }
 
 
-class TrainingPartner():
+def _character_icon_url(chara_id):
+    return util.get_helper_artwork_url(f"portraits/{chara_id}.webp") or MISSING_CHARACTER_IMAGE
+
+
+class TrainingPartner:
     def __init__(self, partner_id, starting_bond, chara_info):
         self.partner_id = partner_id
         self.starting_bond = starting_bond
         self.chara_info = chara_info
         self.chara_id = None
         self.support_card_id = None
+        self.support_card_type = None
+        self.img = MISSING_CHARACTER_IMAGE
 
-        if partner_id < 100:
-            support_card = chara_info['support_card_array'][partner_id - 1]
-            support_id = support_card['support_card_id']
+        support_cards = chara_info.get("support_card_array") or ()
+        if 1 <= partner_id <= len(support_cards):
+            support_id = support_cards[partner_id - 1]["support_card_id"]
             self.support_card_id = support_id
             support_card_dict = mdb.get_support_card_dict()
-            found_support = False
             if support_id not in support_card_dict:
                 logger.warning(f"Could not find support_id {support_id}, attempting to force an update")
                 support_card_dict = mdb.get_support_card_dict(force=True)
                 if support_id not in support_card_dict:
                     logger.error(f"Could not find support_id {support_id} after forced update")
-                    self.img = MISSING_CHARACTER_IMAGE
                 else:
                     logger.info(f"Successfully found support_id {support_id}")
-                    found_support = True
-            else:
-                found_support = True
-            if found_support:
-                support_data = support_card_dict[support_id]
-                chara_id = support_data[3]
-                self.chara_id = chara_id
-                self.img = util.get_helper_artwork_url(f"portraits/{chara_id}.webp") or MISSING_CHARACTER_IMAGE
+
+            support_data = support_card_dict.get(support_id)
+            if support_data is not None:
+                self.chara_id = support_data[3]
+                self.support_card_type = constants.SUPPORT_CARD_TYPE_DICT.get(
+                    (support_data[1], support_data[2])
+                )
+                self.img = _character_icon_url(self.chara_id)
         elif partner_id > 1000:
             self.chara_id = partner_id
-            self.img = util.get_helper_artwork_url(f"portraits/{partner_id}.webp") or MISSING_CHARACTER_IMAGE
+            self.img = _character_icon_url(partner_id)
         else:
-            try:
-                chara_id = mdb.get_single_mode_unique_chara_dict()[chara_info['scenario_id']][partner_id]
+            scenario_id = chara_info["scenario_id"]
+            chara_id = mdb.get_single_mode_unique_chara_dict().get(scenario_id, {}).get(partner_id)
+            if chara_id is not None:
                 self.chara_id = chara_id
-                self.img = util.get_helper_artwork_url(f"portraits/{chara_id}.webp") or MISSING_CHARACTER_IMAGE
-            except KeyError:
-                self.img = MISSING_CHARACTER_IMAGE
-                logger.error(f"Could not find unique chara_id for partner_id {partner_id} in scenario {chara_info['scenario_id']}")
-        
-        # Precalc-bonds
-        bond, useful_bond, hint_bond, hint_useful_bond = self.calc_bonds()
-        self.bond = bond
-        self.useful_bond = useful_bond
-        self.hint_bond = hint_bond
-        self.hint_useful_bond = hint_useful_bond
+                self.img = _character_icon_url(chara_id)
+            else:
+                logger.error(f"Could not find unique chara_id for partner_id {partner_id} in scenario {scenario_id}")
+
+        self.bond, self.useful_bond, self.hint_bond, self.hint_useful_bond = self.calc_bonds()
 
     def add_effect_bonus_bond(self, bond):
-        # Add 2 extra bond when charming is active and the partner is not Akikawa
-        if self.partner_id <= 6 and 8 in self.chara_info.get('chara_effect_id_array', []):
+        effects = self.chara_info.get("chara_effect_id_array") or ()
+        # Add 2 extra bond when charming is active and the partner is a support card
+        if self.partner_id <= 6 and 8 in effects:
             bond += 2
-
         # Add 2 extra bond when rising star is active and the partner is Akikawa
-        elif self.partner_id == 102 and 9 in self.chara_info.get('chara_effect_id_array', []):
+        elif self.partner_id == 102 and 9 in effects:
             bond += 2
-        
         return bond
-    
+
     def calc_bonds(self):
         bond = 0
         max_possible = min(100, 100 - self.starting_bond)
-        # Akikawa is 102
         if self.partner_id < 1000:
-            add = 7
-            if self.partner_id <= 6:
-                support_card_id = self.chara_info['support_card_array'][
-                    self.partner_id - 1
-                ]['support_card_id']
-                support_card_data = mdb.get_support_card_dict()[support_card_id]
-                support_card_type = constants.SUPPORT_CARD_TYPE_DICT[(support_card_data[1], support_card_data[2])]
-                if support_card_type in ("group", "friend"):
-                    add = 4
-            
-            bond += add
-
-            bond = self.add_effect_bonus_bond(bond)
+            add = 4 if self.partner_id <= 6 and self.support_card_type in ("group", "friend") else 7
+            bond = self.add_effect_bonus_bond(bond + add)
 
         bond = min(bond, max_possible)
-        
-        hint_bond = bond
 
-        if self.partner_id <= 6:
-            hint_bond += 5
+        hint_bond = bond + (5 if self.partner_id <= 6 else 0)
+        hint_bond = min(self.add_effect_bonus_bond(hint_bond), max_possible) - bond
 
-        hint_bond = self.add_effect_bonus_bond(hint_bond)
-
-        hint_bond = min(hint_bond, max_possible)
-
-        hint_bond -= bond
-
-        return max(bond, 0), max(self.calc_useful_bond(bond, self.starting_bond), 0), max(hint_bond, 0), max(self.calc_useful_bond(hint_bond, self.starting_bond + bond), 0)
-
+        return (
+            max(bond, 0),
+            max(self.calc_useful_bond(bond, self.starting_bond), 0),
+            max(hint_bond, 0),
+            max(self.calc_useful_bond(hint_bond, self.starting_bond + bond), 0),
+        )
 
     def calc_useful_bond(self, amount, starting_bond):
         usefulness_cutoff = 80
-        
-        # Ignore group and friend type cards except Satake Mei in Project L'Arc
         if self.partner_id <= 6:
-            support_card_id = self.chara_info['support_card_array'][
-                self.partner_id - 1
-            ]['support_card_id']
-
-            if support_card_id in (10094, 30160) and self.chara_info['scenario_id'] in (6,):  # Only count Mei in Project L'Arc
-                usefulness_cutoff = 60
-            elif support_card_id in (10104, 30188) and self.chara_info['scenario_id'] in (7,):  # Only count Ryoka in UAF
-                usefulness_cutoff = 60
-            else:
-                support_card_data = mdb.get_support_card_dict()[support_card_id]
-                support_card_type = constants.SUPPORT_CARD_TYPE_DICT[(support_card_data[1], support_card_data[2])]
-                if support_card_type in ("group", "friend"):
-                    return 0
-
-        cur_bond = amount + starting_bond
-        effective_bond = 0
-
-        if 6 < self.partner_id <= 1000:
+            scenario_id = self.chara_info["scenario_id"]
+            if self.support_card_id in (10094, 30160) and scenario_id == 6:
+                usefulness_cutoff = 60  # Mei in Project L'Arc
+            elif self.support_card_id in (10104, 30188) and scenario_id == 7:
+                usefulness_cutoff = 60  # Ryoka in UAF
+            elif self.support_card_type in ("group", "friend"):
+                return 0
+        elif self.partner_id <= 1000:
             # NPC bond never contributes to the Useful Bond comparison.
             return 0
 
-        new_bond = min(cur_bond, usefulness_cutoff)
-        effective_bond = new_bond - starting_bond
-        return max(effective_bond, 0)
+        new_bond = min(amount + starting_bond, usefulness_cutoff)
+        return max(new_bond - starting_bond, 0)
 
-class HelperTable():
+
+def _get_dataset_commands(data, dataset_key):
+    dataset = data.get(dataset_key)
+    if not isinstance(dataset, dict):
+        return ()
+    return dataset.get("command_info_array") or ()
+
+
+def _carry_over_last_packet(data, last_data, modern):
+    """Fill missing fields from the previous packet when safe to reuse."""
+    if not last_data:
+        return True
+
+    if "reserved_race_array" not in data and "reserved_race_array" in last_data:
+        data["reserved_race_array"] = last_data["reserved_race_array"]
+
+    current_chara = data.get("chara_info") or {}
+    previous_chara = last_data.get("chara_info") or {}
+    if (
+        "race_condition_array" not in data
+        and "race_condition_array" in last_data
+        and current_chara.get("turn") == previous_chara.get("turn")
+    ):
+        data["race_condition_array"] = last_data["race_condition_array"]
+
+    if "home_info" not in data and "home_info" in last_data:
+        # Wait for the new facility assignments before displaying
+        # Grandmasters partners under a different turn or trainee.
+        if modern and current_chara.get("scenario_id") == 5 and any(
+            current_chara.get(key) != previous_chara.get(key)
+            for key in ("scenario_id", "card_id", "turn", "start_time")
+        ):
+            return False
+        data["home_info"] = last_data["home_info"]
+    return True
+
+
+def _build_merged_commands(data, turn, selected_preset):
+    """Build merged command dicts from home_info and all scenario *_data_set blocks."""
+    all_commands = {
+        command["command_id"]: copy.deepcopy(command)
+        for command in _get_dataset_commands(data, "home_info")
+    }
+
+    for key, value in data.items():
+        if not (key.endswith("_data_set") and isinstance(value, dict)):
+            continue
+        for command in _get_dataset_commands(data, key):
+            inc_dec = command.get("params_inc_dec_info_array")
+            if inc_dec is None:
+                continue
+            target = all_commands.get(command["command_id"])
+            if target is None or target.get("params_inc_dec_info_array") is None:
+                continue
+            target["params_inc_dec_info_array"] += inc_dec
+
+    if "live_data_set" in data:
+        for command in _get_dataset_commands(data, "live_data_set"):
+            target = all_commands.get(command["command_id"])
+            if target is not None:
+                target["performance_inc_dec_info_array"] = command["performance_inc_dec_info_array"]
+
+    arc_charas = {}
+    if "arc_data_set" in data:
+        arc_data = data["arc_data_set"]
+        arc_charas = {chara["chara_id"]: chara for chara in arc_data.get("arc_rival_array", ())}
+        for command in _get_dataset_commands(data, "arc_data_set"):
+            target = all_commands.get(command["command_id"])
+            if target is not None:
+                target["add_global_exp"] = command["add_global_exp"]
+
+        arc_beginning_or_overseas = not (3 <= turn < 37 or 44 <= turn < 61)
+        if not arc_beginning_or_overseas:
+            selection_info = arc_data.get("selection_info") or {}
+            all_commands["ss_match"] = {
+                "command_id": "ss_match",
+                "params_inc_dec_info_array": (
+                    list(selection_info.get("params_inc_dec_info_array") or ())
+                    + list(selection_info.get("bonus_params_inc_dec_info_array") or ())
+                ),
+            }
+
+        if selected_preset is not None:
+            for row in selected_preset:
+                if isinstance(row, RowTypes.LARC_STAR_GAUGE_GAIN.value):
+                    row.disabled = arc_beginning_or_overseas
+                    break
+
+    if "onsen_data_set" in data:
+        onsen_data = data["onsen_data_set"]
+        for command in _get_dataset_commands(data, "onsen_data_set"):
+            target = all_commands.get(command["command_id"])
+            if target is not None:
+                target["dig_info_array"] = command["dig_info_array"]
+
+        assistant = onsen_data.get("assistant_command_info") or {}
+        if assistant.get("is_enable") == 1:
+            all_commands["pr_activities"] = {
+                "command_id": "pr_activities",
+                "params_inc_dec_info_array": (
+                    list(assistant.get("params_inc_dec_info_array") or ())
+                    + list(assistant.get("bonus_params_inc_dec_info_array") or ())
+                ),
+                "dig_info_array": list(assistant.get("dig_info_array") or ()),
+            }
+
+    if "breeders_data_set" in data:
+        breeders = data["breeders_data_set"]
+        team_by_chara = {
+            member["chara_id"]: member
+            for member in (breeders.get("team_member_info_array") or ())
+        }
+        for command in _get_dataset_commands(data, "breeders_data_set"):
+            target = all_commands.get(command["command_id"])
+            if target is None:
+                continue
+            target["turn"] = turn
+            enriched_members = []
+            for member in command.get("team_member_info_array") or ():
+                member_copy = dict(member)
+                roster_entry = team_by_chara.get(member["chara_id"])
+                if roster_entry is not None:
+                    member_copy["rank"] = roster_entry["rank"]
+                    member_copy["exp"] = roster_entry["exp"]
+                enriched_members.append(member_copy)
+            target["team_member_info_array"] = enriched_members
+
+    if "team_data_set" in data:
+        for command in _get_dataset_commands(data, "team_data_set"):
+            target = all_commands.get(command["command_id"])
+            if target is None:
+                continue
+            target["guide_event_partner_array"] = command["guide_event_partner_array"]
+            target["soul_event_partner_array"] = command["soul_event_partner_array"]
+            target["sp_soul_event_partner_array"] = command.get("sp_soul_event_partner_array") or []
+
+    return all_commands, arc_charas
+
+
+def _extract_uaf_data(data, turn):
+    """Extract UAF scenario state once per packet instead of per facility."""
+    if "sport_data_set" not in data:
+        return {
+            "uaf_sport_ranks": {},
+            "uaf_sport_gain": {},
+            "uaf_sport_rank_total": {},
+            "uaf_current_required_rank": {},
+            "uaf_current_active_effects": {},
+            "uaf_current_active_bonus": {},
+            "uaf_sport_competition": {},
+            "uaf_consultations_left": {},
+        }
+
+    sport_data = data["sport_data_set"]
+    sport_levels = sport_data.get("training_array") or ()
+    uaf_sport_rank = {item["command_id"]: item["sport_rank"] for item in sport_levels}
+
+    uaf_effects = mdb.get_uaf_training_effects() or {}
+    uaf_current_active_effects = {}
+    uaf_current_active_bonus = 0
+    for effect_id in sport_data.get("compe_effect_id_array") or ():
+        value = uaf_effects.get(effect_id)
+        if value is not None:
+            uaf_current_active_effects[str(effect_id)[0]] = value
+            uaf_current_active_bonus += value
+
+    group_counts = {"1": 0, "2": 0, "3": 0}
+    for competition in sport_data.get("competition_result_array") or ():
+        if competition.get("result_state") == 1:
+            for win_command_id in competition.get("win_command_id_array") or ():
+                group = str(win_command_id)[1]
+                if group in group_counts:
+                    group_counts[group] += 1
+
+    uaf_current_required_rank = -1
+    required_ranks = mdb.get_uaf_required_rank_for_turn() or []
+    required_ranks.sort(key=lambda row: row[0], reverse=True)
+    for req_turn, req_rank in required_ranks:
+        if turn <= req_turn:
+            uaf_current_required_rank = req_rank
+
+    uaf_sport_rank_total = {2100: 0, 2200: 0, 2300: 0}
+    for command_id, rank in uaf_sport_rank.items():
+        base = command_id - (command_id % 100)
+        uaf_sport_rank_total[base] += rank
+
+    gain_info_list = [
+        (gain_info["command_id"], gain_info["gain_rank"])
+        for sport_cmd in sport_data.get("command_info_array") or ()
+        for gain_info in sport_cmd.get("gain_sport_rank_array") or ()
+    ]
+    gain_info_list.sort(key=lambda pair: pair[0] % 10)
+    uaf_sport_gain = dict(gain_info_list)
+
+    return {
+        "uaf_sport_ranks": uaf_sport_rank,
+        "uaf_sport_gain": uaf_sport_gain,
+        "uaf_sport_rank_total": uaf_sport_rank_total,
+        "uaf_current_required_rank": uaf_current_required_rank,
+        "uaf_current_active_effects": uaf_current_active_effects,
+        "uaf_current_active_bonus": uaf_current_active_bonus,
+        "uaf_sport_competition": f"{group_counts['1']}/{group_counts['2']}/{group_counts['3']}",
+        "uaf_consultations_left": len(sport_data.get("item_id_array") or ()),
+    }
+
+
+def _build_scheduled_races(data):
+    reserved_races = data.get("reserved_race_array") or ()
+    if not reserved_races:
+        return []
+
+    scheduled_races = []
+    race_names = mdb.get_race_program_name_dict()
+    for race_data in reserved_races[0].get("race_array") or ():
+        program_data = mdb.get_program_id_data(race_data["program_id"])
+        if not program_data:
+            util.show_warning_box(f"Could not get program data for program_id {race_data['program_id']}")
+            continue
+
+        if program_data["base_program_id"] != 0:
+            program_data = mdb.get_program_id_data(program_data["base_program_id"])
+        if not program_data:
+            util.show_warning_box(f"Could not get program data for program_id {race_data['program_id']}")
+            continue
+
+        s_turn = (
+            24 * (race_data["year"] - 1)
+            + 2 * (program_data["month"] - 1)
+            + (program_data["half"] - 1)
+            + 1
+        )
+        thumbnail_id = program_data.get("race_thumbnail_id")
+        thumb_url = util.get_helper_artwork_url(f"race_banners/{thumbnail_id}.webp")
+        scheduled_races.append({
+            "turn": s_turn,
+            "fans": program_data["need_fan_count"],
+            "thumb_url": thumb_url,
+            "name": race_names.get(program_data["id"], "Scheduled race"),
+        })
+
+    scheduled_races.sort(key=lambda race: race["turn"])
+    return scheduled_races
+
+
+def _extract_gff_data(data, command_info):
+    if "cook_data_set" not in data:
+        return {
+            "gff_great_success": 0,
+            "gff_success_point": 0,
+            "gff_cooking_point": 0,
+            "gff_tasting_thres": 0,
+            "gff_tasting_great_thres": 0,
+            "gff_vegetables": {},
+            "gff_field_point": [0, 0],
+        }
+
+    cook_data = data["cook_data_set"]
+    cook_info = cook_data["cook_info"]
+    gff_cooking_point = cook_info["cooking_friends_power"]
+    gff_success_point = cook_info["cooking_success_point"]
+    gff_great_success = 100 if gff_success_point >= 1500 else mdb.get_cooking_success_rate(gff_cooking_point)
+    gff_tasting_thres, gff_tasting_great_thres = mdb.get_cooking_tasting_success_thresholds(
+        data["chara_info"]["turn"]
+    )
+    gff_field_point = [cook_info["care_point"], cook_data["care_point_gain_num"]]
+
+    gff_vegetables = {
+        veg_data["material_id"]: {
+            "id": veg_data["material_id"],
+            "count": veg_data["num"],
+            "max": 0,
+            "level": 0,
+            "harvest": 0,
+            "img": constants.GFF_VEG_ID_TO_IMG_ID[veg_data["material_id"]],
+            "commands": {},
+        }
+        for veg_data in cook_data["material_info_array"]
+    }
+
+    for fac_data in cook_data["facility_info_array"]:
+        veg_dict = gff_vegetables[fac_data["facility_id"]]
+        veg_dict["level"] = fac_data["facility_level"]
+        veg_dict["max"] = mdb.get_cooking_vegetable_max_count(veg_dict["id"], veg_dict["level"])
+
+    for harvest_data in cook_data["material_harvest_info_array"]:
+        gff_vegetables[harvest_data["material_id"]]["harvest"] = harvest_data["harvest_num"]
+
+    for command_data in cook_data.get("command_material_care_info_array") or ():
+        if command_data["command_type"] != 1:
+            continue
+        command_key = constants.COMMAND_ID_TO_KEY.get(command_data["command_id"])
+        if command_key not in command_info:
+            continue
+        cur_harvest_info = []
+        for harvest_info in command_data["material_harvest_info_array"]:
+            veg_dict = gff_vegetables[harvest_info["material_id"]]
+            entry = dict(harvest_info)
+            entry["harvest_num"] -= veg_dict["harvest"]
+            entry["img"] = veg_dict["img"]
+            cur_harvest_info.append(entry)
+        command_info[command_key]["material_harvest_info_array"] = cur_harvest_info
+
+    return {
+        "gff_great_success": gff_great_success,
+        "gff_success_point": gff_success_point,
+        "gff_cooking_point": gff_cooking_point,
+        "gff_tasting_thres": gff_tasting_thres,
+        "gff_tasting_great_thres": gff_tasting_great_thres,
+        "gff_vegetables": gff_vegetables,
+        "gff_field_point": gff_field_point,
+    }
+
+
+def _apply_post_scenario_command_updates(data, command_info):
+    if "mecha_data_set" in data:
+        for command_data in data["mecha_data_set"].get("command_info_array") or ():
+            command_key = constants.COMMAND_ID_TO_KEY.get(command_data["command_id"])
+            if command_key in command_info and "point_up_info_array" in command_data:
+                command_info[command_key]["point_up_info_array"] = command_data["point_up_info_array"]
+
+    if "pioneer_data_set" in data:
+        dyi_data = data["pioneer_data_set"]
+        for command_data in dyi_data.get("command_info_array") or ():
+            command_key = constants.COMMAND_ID_TO_KEY.get(command_data["command_id"])
+            if command_key in command_info and command_data.get("params_inc_dec_info_array") is not None:
+                command_info[command_key]["params_inc_dec_info_array"] = command_data["params_inc_dec_info_array"]
+
+        for point_gain_data in dyi_data.get("pioneer_point_gain_info_array") or ():
+            command_key = constants.COMMAND_ID_TO_KEY.get(point_gain_data["command_id"])
+            if command_key in command_info:
+                command_info[command_key]["pioneer_point_gain_info_array"] = point_gain_data["gain_num"]
+
+        ticket_key = constants.COMMAND_ID_TO_KEY[3101]
+        home_commands = _get_dataset_commands(data, "home_info")
+        if ticket_key in command_info and (
+            not any(cmd["command_id"] == 3101 for cmd in home_commands)
+            or any(cmd["command_id"] == 3101 and cmd["is_enable"] == 0 for cmd in home_commands)
+        ):
+            del command_info[ticket_key]
+
+
+def _extract_mant_data(data):
+    free_data = data.get("free_data_set") or {}
+    chara_info = data.get("chara_info")
+    uma_aptitudes = {}
+    if chara_info:
+        for key in (
+            "proper_ground_turf",
+            "proper_ground_dirt",
+            "proper_distance_short",
+            "proper_distance_mile",
+            "proper_distance_middle",
+            "proper_distance_long",
+        ):
+            uma_aptitudes[key] = chara_info[key]
+
+    return {
+        "races": data.get("race_condition_array", []),
+        "uma_aptitudes": uma_aptitudes,
+        "pick_up_item_info_array": free_data.get("pick_up_item_info_array") or [],
+        "user_item_info_array": free_data.get("user_item_info_array") or [],
+        "rival_race_info_array": free_data.get("rival_race_info_array") or [],
+        "coin_num": free_data.get("coin_num", -1),
+        "sale_value": free_data.get("sale_value", 0),
+    }
+
+
+def _build_modern_hint_details(portrait_name, support_card_id, support_hint_pools, hinted_skill_levels, acquired_skill_ids):
+    hint_skills = []
+    if support_card_id is not None:
+        for pool_entry in support_hint_pools.get(support_card_id, ()):
+            hinted_level = hinted_skill_levels.get(
+                (pool_entry.get("group_id"), pool_entry.get("rarity")),
+                0,
+            )
+            hint_skills.append({
+                "name": pool_entry.get("name") or "Unknown skill",
+                "granted_level": pool_entry.get("granted_level", 0),
+                "hinted": hinted_level > 0,
+                "hint_level": hinted_level,
+                "acquired": pool_entry.get("skill_id") in acquired_skill_ids,
+            })
+        unavailable_message = "" if hint_skills else "No skill hint pool is available for this support."
+    else:
+        unavailable_message = "Skill hint pools are unavailable for NPCs."
+
+    return {
+        "title": portrait_name,
+        "message": unavailable_message,
+        "skills": hint_skills,
+    }
+
+
+class HelperTable:
     carrotjuicer = None
     selected_preset = None
     preset_dict = None
@@ -278,93 +641,42 @@ class HelperTable():
         if self.carrotjuicer.last_helper_data and self.carrotjuicer.browser and self.carrotjuicer.browser.alive():
             self.carrotjuicer.update_helper_table(self.carrotjuicer.last_helper_data)
 
+    def _select_preset_for_scenario(self, scenario_id):
+        settings = self.carrotjuicer.threader.settings
+        if settings["training_helper_table_scenario_presets_enabled"]:
+            scenario_preset = settings["training_helper_table_scenario_presets"].get(str(scenario_id))
+            if scenario_preset and self.selected_preset.name != scenario_preset:
+                self.selected_preset = settings.get_preset_with_name(scenario_preset)
+        else:
+            general_preset = settings["training_helper_table_preset"]
+            if self.selected_preset.name != general_preset:
+                self.selected_preset = settings.get_preset_with_name(general_preset)
+
     def create_helper_elements(self, data, last_data) -> str:
-        """Creates the helper elements for the given response packet.
-        """
+        """Creates the helper elements for the given response packet."""
         self.show_schedule_optimizer_button = False
-        modern = (
-            self.carrotjuicer.get_helper_ui_mode()
-            == self.carrotjuicer.HELPER_UI_MODERN
-        )
+        modern = self.carrotjuicer.get_helper_ui_mode() == self.carrotjuicer.HELPER_UI_MODERN
 
-        # Transfer data from last data if it does not exist in the current data
-        if last_data:
-            if 'reserved_race_array' not in data and 'reserved_race_array' in last_data:
-                data['reserved_race_array'] = last_data['reserved_race_array']
-            if 'race_condition_array' not in data and 'race_condition_array' in last_data:
-                current_turn = (data.get('chara_info') or {}).get('turn')
-                previous_turn = (last_data.get('chara_info') or {}).get('turn')
-                if current_turn == previous_turn:
-                    data['race_condition_array'] = last_data['race_condition_array']
-            if 'home_info' not in data and 'home_info' in last_data:
-                current = data.get('chara_info') or {}
-                previous = last_data.get('chara_info') or {}
-                # Wait for the new facility assignments before displaying
-                # Grandmasters partners under a different turn or trainee.
-                if modern and current.get('scenario_id') == 5 and any(
-                    current.get(key) != previous.get(key)
-                    for key in ('scenario_id', 'card_id', 'turn', 'start_time')
-                ):
-                    return None
-                data['home_info'] = last_data['home_info']
-
-        if not 'home_info' in data:
+        if not _carry_over_last_packet(data, last_data, modern):
             return None
-        
-        card_id = data['chara_info']['card_id']
+        if "home_info" not in data:
+            return None
+
+        chara_info = data["chara_info"]
+        card_id = chara_info["card_id"]
         chara_id = int(str(card_id)[:4])
-        
-        turn = data['chara_info']['turn']
-        scenario_id = data['chara_info']['scenario_id']
-        energy = data['chara_info']['vital']
-        max_energy = data['chara_info']['max_vital']
-        fans = data['chara_info']['fans']
-        skillpt = data['chara_info']['skill_point']
+        turn = chara_info["turn"]
+        scenario_id = chara_info["scenario_id"]
+        energy = chara_info["vital"]
+        max_energy = chara_info["max_vital"]
+        fans = chara_info["fans"]
+        skillpt = chara_info["skill_point"]
 
-        arc_aptitude_points = 0
-        arc_expectation_gauge = 0
-        arc_supporter_points = 0
+        # Select the active scenario preset before scenario command hooks or
+        # extension enrichment inspect self.selected_preset.
+        self._select_preset_for_scenario(scenario_id)
 
-        hint_partners = []
-
-        command_info = {}
-
-        all_commands = {}
-
-        def get_commands(scenario_name):
-            if 'command_info_array' in data[scenario_name] and data[scenario_name]['command_info_array'] is not None:
-                return data[scenario_name]['command_info_array']
-            return []
-
-        # Default commands
-        for command in get_commands('home_info'):
-            all_commands[command['command_id']] = copy.deepcopy(command)
-        
-        # Scenario specific commands
-        # Obsolete, but works as reference for devs
-        scenario_keys = [
-            'venus_data_set',  # Grand Masters
-            'live_data_set',  # Grand Live
-            'free_data_set', # MANT
-            'team_data_set',  # Aoharu
-            'ura_data_set',  # URA
-            'arc_data_set',  # Project L'Arc
-            'sport_data_set',  # UAF Ready GO!,
-            'cook_data_set',  # Great Food Festival
-            'mecha_data_set',  # Run! Mecha Umamusume
-        ]
-
-        for key in data:
-            if key.endswith("_data_set") and isinstance(data[key], dict):
-                for command in get_commands(key):
-                    if 'params_inc_dec_info_array' in command and command['params_inc_dec_info_array'] is not None:
-                        # FIXME: make a proper fix for this. Maybe deepcopy the command if it's missing?
-                        if command['command_id'] not in all_commands \
-                                or 'params_inc_dec_info_array' not in all_commands[command['command_id']] \
-                                or all_commands[command['command_id']]['params_inc_dec_info_array'] is None:
-                            continue
-                        all_commands[command['command_id']]['params_inc_dec_info_array'] += command['params_inc_dec_info_array']
-
+        all_commands, arc_charas = _build_merged_commands(data, turn, self.selected_preset)
 
         venus_data = data.get("venus_data_set")
         if scenario_id != 5 or not isinstance(venus_data, dict):
@@ -372,188 +684,117 @@ class HelperTable():
         gm_training_offers, gm_action_fragments = grand_masters.fragment_offers(venus_data)
         active_wisdom = grand_masters.active_wisdom_ids(venus_data, turn)
 
-
-        # Grand Live specific
-        if 'live_data_set' in data:
-            for command in get_commands('live_data_set'):
-                all_commands[command['command_id']]['performance_inc_dec_info_array'] = command['performance_inc_dec_info_array']
-        
-
-        # Project L'Arc
-        arc_charas = {}
-        arc_beginning_or_overseas = False
-        if 'arc_data_set' in data:
-            for arc_chara in data['arc_data_set'].get('arc_rival_array', []):
-                arc_charas[arc_chara['chara_id']] = arc_chara
-
-            for command in data['arc_data_set'].get('command_info_array', []):
-                if command['command_id'] in all_commands:
-                    all_commands[command['command_id']]['add_global_exp'] = command['add_global_exp']
-
-            arc_beginning_or_overseas = True
-            # Make new command for Matches
-            if 3 <= turn < 37 or 44 <= turn < 61:
-                arc_beginning_or_overseas = False
-                all_commands["ss_match"] = {
-                    'command_id': "ss_match",
-                    'params_inc_dec_info_array': data['arc_data_set'].get('selection_info', []).get('params_inc_dec_info_array', []) + \
-                                                 data['arc_data_set'].get('selection_info', []).get('bonus_params_inc_dec_info_array', [])
-                }
-
-            for row in self.selected_preset:
-                if isinstance(row, RowTypes.LARC_STAR_GAUGE_GAIN.value):
-                    row.disabled = arc_beginning_or_overseas
-                    break
-
-        # Onsen
-        if 'onsen_data_set' in data:
-            for command in get_commands('onsen_data_set'):
-                all_commands[command['command_id']]['dig_info_array'] = command['dig_info_array']
-
-        # Beyond Dreams (Breeder's Cup)
-        if 'breeders_data_set' in data:
-            for command in get_commands('breeders_data_set'):
-                all_commands[command['command_id']]['team_member_info_array'] = command['team_member_info_array']
-                all_commands[command['command_id']]['turn'] = data['chara_info']['turn']
-                for idx, member in enumerate(all_commands[command['command_id']]['team_member_info_array']):
-                    team_member = [x for x in data['breeders_data_set']['team_member_info_array'] if x['chara_id'] == member['chara_id']]
-                    all_commands[command['command_id']]['team_member_info_array'][idx]['rank'] = team_member[0]['rank']
-                    all_commands[command['command_id']]['team_member_info_array'][idx]['exp'] = team_member[0]['exp']
-
-        # Aoharu
-        if 'team_data_set' in data:
-            for command in get_commands('team_data_set'):
-                all_commands[command['command_id']]['guide_event_partner_array'] = command['guide_event_partner_array']
-                all_commands[command['command_id']]['soul_event_partner_array'] = command['soul_event_partner_array']
-                all_commands[command['command_id']]['sp_soul_event_partner_array'] = command.get('sp_soul_event_partner_array') or []
-
-
-        # Support Dict
         eval_dict = {}
-        for eval_data in data['chara_info'].get('evaluation_info_array') or ():
+        for eval_data in chara_info.get("evaluation_info_array") or ():
             try:
-                partner_id = eval_data.get('training_partner_id', eval_data.get('target_id'))
+                partner_id = eval_data.get("training_partner_id", eval_data.get("target_id"))
                 if type(partner_id) is int and partner_id > 0:
-                    eval_dict[partner_id] = TrainingPartner(partner_id, eval_data['evaluation'], data['chara_info'])
-            except Exception as e:
-                logger.error(f"Error while creating TrainingPartner: {e}")
-                continue
+                    eval_dict[partner_id] = TrainingPartner(partner_id, eval_data["evaluation"], chara_info)
+            except Exception as exc:
+                logger.error(f"Error while creating TrainingPartner: {exc}")
 
-        unique_skill_warning = get_unique_skill_warning(
-            chara_id, scenario_id, turn, fans, eval_dict
-        )
+        unique_skill_warning = get_unique_skill_warning(chara_id, scenario_id, turn, fans, eval_dict)
 
         chara_name_dict = {}
         if modern:
             try:
                 chara_name_dict = mdb.get_chara_name_dict()
-            except Exception as e:
-                logger.error(f"Could not load character names for modern helper: {e}")
+            except Exception as exc:
+                logger.error(f"Could not load character names for modern helper: {exc}")
 
         gm_portraits = {}
         if modern and scenario_id == 5:
             gm_portraits = grand_masters.training_portraits(
-                venus_data, data['chara_info'],
-                mdb.get_single_mode_unique_chara_dict().get(5, {}), chara_name_dict,
+                venus_data,
+                chara_info,
+                mdb.get_single_mode_unique_chara_dict().get(5, {}),
+                chara_name_dict,
             )
 
         team_eval_dict = {}
-        if 'team_data_set' in data:
+        if "team_data_set" in data:
             team_eval_dict = {
-                entry['target_id']: entry
-                for entry in (data['team_data_set'].get('evaluation_info_array') or [])
-                if 'target_id' in entry
+                entry["target_id"]: entry
+                for entry in (data["team_data_set"].get("evaluation_info_array") or ())
+                if "target_id" in entry
             }
 
         acquired_skill_ids = set()
         hinted_skill_levels = {}
         support_hint_pools = {}
         if modern:
-            for skill in data['chara_info'].get('skill_array') or []:
-                skill_id = skill.get('skill_id')
+            for skill in chara_info.get("skill_array") or ():
+                skill_id = skill.get("skill_id")
                 if skill_id is None:
                     continue
                 acquired_skill_ids.add(skill_id)
                 acquired_skill_ids.update(mdb.get_prerequisite_skill_ids(skill_id))
 
             hinted_skill_levels = {
-                (tip.get('group_id'), tip.get('rarity')): tip.get('level', 0)
-                for tip in (data['chara_info'].get('skill_tips_array') or [])
-                if tip.get('group_id') is not None and tip.get('rarity') is not None
+                (tip.get("group_id"), tip.get("rarity")): tip.get("level", 0)
+                for tip in (chara_info.get("skill_tips_array") or ())
+                if tip.get("group_id") is not None and tip.get("rarity") is not None
             }
             try:
                 support_hint_pools = mdb.get_support_hint_pool_dict()
-            except Exception as e:
-                logger.error(f"Could not load support hint pools for modern helper: {e}")
+            except Exception as exc:
+                logger.error(f"Could not load support hint pools for modern helper: {exc}")
 
-        onsen_points_gain = {}
-        # Onsen
-        if 'onsen_data_set' in data:
-            onsen_data = data['onsen_data_set']
-            for command_data in get_commands('onsen_data_set'):
-                command_id = command_data['command_id']
-                command_key = constants.COMMAND_ID_TO_KEY.get(command_id, None)
-                if command_key and command_key in command_info and 'dig_info_array' in command_data:
-                    dig_info_array = copy.deepcopy(command_data['dig_info_array'])
-                    command_info[constants.COMMAND_ID_TO_KEY[command_id]]['dig_info_array'] = dig_info_array
+        # Hoist loop-invariant scenario lookups outside the per-facility loop.
+        uaf_data = _extract_uaf_data(data, turn)
+        support_cards = chara_info.get("support_card_array") or ()
+        support_card_dict = mdb.get_support_card_dict()
+        chara_effects = set(chara_info.get("chara_effect_id_array") or ())
+        passion_zone_dict = None
+        has_ssr_casino_drive = (
+            "breeders_data_set" in data
+            and any(card.get("support_card_id") == 30290 for card in support_cards)
+        )
+        arc_eval_by_target = {}
+        arc_eval_by_chara = {}
+        if "arc_data_set" in data:
+            for partner_data in data["arc_data_set"].get("evaluation_info_array") or ():
+                arc_eval_by_target[partner_data["target_id"]] = partner_data["chara_id"]
+                arc_eval_by_chara[partner_data["chara_id"]] = partner_data["target_id"]
 
-            # Make new command for PR Activities
-            if 'assistant_command_info' in onsen_data and 'is_enable' in onsen_data['assistant_command_info'] and onsen_data['assistant_command_info']['is_enable'] == 1:
-                all_commands["pr_activities"] = {
-                    'command_id': "pr_activities",
-                    'params_inc_dec_info_array': onsen_data['assistant_command_info'].get(
-                        'params_inc_dec_info_array', []) + \
-                                                 onsen_data['assistant_command_info'].get(
-                                                     'bonus_params_inc_dec_info_array', []),
-                    "dig_info_array": onsen_data['assistant_command_info'].get(
-                                                     'dig_info_array', [])
-                }
-
-
-
-        # I'm lazy and don't want to refactor any of this, so I'm just defining these here
-        uaf_sport_rank = {}
-        uaf_sport_rank_total = {}
-        uaf_current_required_rank = {}
-        uaf_current_active_effects = {}
-        uaf_current_active_bonus = {}
-        uaf_sport_competition = {}
-        uaf_consultations_left = {}
-
+        hint_partners = []
+        command_info = {}
         for command in all_commands.values():
-            if command['command_id'] not in constants.COMMAND_ID_TO_KEY:
+            command_id = command["command_id"]
+            if command_id not in constants.COMMAND_ID_TO_KEY:
                 continue
-            level = command.get('level', 0)
-            failure_rate = command.get('failure_rate', 0)
-            gained_stats = {stat_type: 0 for stat_type in set(constants.COMMAND_ID_TO_KEY.values())}
+
+            gained_stats = {stat_type: 0 for stat_type in _STAT_KEYS}
             gained_skillpt = 0
-            total_bond = 0
-            useful_bond = 0
             gained_energy = 0
-            rainbow_count = 0
-            arc_aptitude_gain = 0
-            onsen_points_gain = 0
-            team_member_info_array = {}
+            for param in command.get("params_inc_dec_info_array") or ():
+                target_type = param["target_type"]
+                if target_type < 6:
+                    gained_stats[constants.TARGET_TYPE_TO_KEY[target_type]] += param["value"]
+                elif target_type == 30:
+                    gained_skillpt += param["value"]
+                elif target_type == 10:
+                    gained_energy += param["value"]
 
-            if 'params_inc_dec_info_array' in command and command['params_inc_dec_info_array'] is not None:
-                for param in command.get('params_inc_dec_info_array', []):
-                    if param['target_type'] < 6:
-                        gained_stats[constants.TARGET_TYPE_TO_KEY[param['target_type']]] += param['value']
-                    elif param['target_type'] == 30:
-                        gained_skillpt += param['value']
-                    elif param['target_type'] == 10:
-                        gained_energy += param['value']
+            if command_id == "ss_match":
+                command["training_partner_array"] = [
+                    arc_eval_by_chara[chara["chara_id"]]
+                    for chara in data["arc_data_set"]["selection_info"]["selection_rival_info_array"]
+                ]
 
+            tips_partner_list = command.get("tips_event_partner_array") or ()
+            tips_partner_set = set(tips_partner_list)
+            num_hints = len(tips_partner_list)
+            if num_hints:
+                hint_partners.extend(tips_partner_list)
 
-            # Set up "training partners" for SS Match
-            if command['command_id'] == 'ss_match':
-                command['training_partner_array'] = []
-                arc_eval_dict = {partner_data['chara_id']: partner_data['target_id'] for partner_data in data['arc_data_set']['evaluation_info_array']}
-                
-                for chara in data['arc_data_set']['selection_info']['selection_rival_info_array']:
-                    partner_id = arc_eval_dict[chara['chara_id']]
-                    command['training_partner_array'].append(partner_id)
-
+            unity_sets = None
+            if modern and "team_data_set" in data:
+                unity_sets = (
+                    set(command.get("guide_event_partner_array") or ()),
+                    set(command.get("soul_event_partner_array") or ()),
+                    set(command.get("sp_soul_event_partner_array") or ()),
+                )
 
             tip_gains_total = [0]
             tip_gains_useful = [0]
@@ -561,57 +802,59 @@ class HelperTable():
             bond_gains_useful = [0]
             partner_count = 0
             useful_partner_count = 0
+            rainbow_count = 0
             riko_count = 0
             partner_views = []
-            num_hints = len(command.get('tips_event_partner_array', []))
-            if num_hints:
-                hint_partners += command.get('tips_event_partner_array')
-            for training_partner_id in command.get('training_partner_array') or ():
-                partner_count += 1
 
-                # Detect if training_partner is rainbowing
+            for training_partner_id in command.get("training_partner_array") or ():
+                partner_count += 1
                 training_partner = eval_dict.get(training_partner_id)
                 gm_portrait = gm_portraits.get(training_partner_id)
                 if training_partner is None:
-                    # A facility can report a goddess even without a bond entry.
                     if gm_portrait:
                         partner_views.append({**gm_portrait, "show_bond": False})
                     continue
+
                 partner_is_rainbow = False
-                if training_partner_id <= 6:
-                    # Partner is a support card
-                    support_id = data['chara_info']['support_card_array'][
-                        training_partner_id - 1
-                    ]['support_card_id']
-                    support_data = mdb.get_support_card_dict()[support_id]
-                    support_card_type = mdb.get_support_card_type(support_data)
+                if 1 <= training_partner_id <= len(support_cards):
+                    support_id = support_cards[training_partner_id - 1]["support_card_id"]
+                    support_data = support_card_dict.get(support_id)
+                    if support_data is not None:
+                        support_card_type = mdb.get_support_card_type(support_data)
 
-                    # Don't count friend cards as useful except Mei Satake in Project L'Arc and Light Hello in Grand Live and Ryoka for UAF.
-                    # This should probably be moved to a setting rather then beeing predefined for the user to customize
-                    if support_card_type != 'friend' or support_id == 30160 and scenario_id in (6,) or support_id == 30052 and scenario_id in (3,) or support_id == 30188 and support_id in (7,):
-                        useful_partner_count += 1
+                        # Count friend cards as useful only for scenario-linked friends.
+                        if (
+                            support_card_type != "friend"
+                            or (support_id == 30160 and scenario_id == 6)
+                            or (support_id == 30052 and scenario_id == 3)
+                            or (support_id == 30188 and scenario_id == 7)
+                        ):
+                            useful_partner_count += 1
 
-                    if support_card_type not in ("group", "friend") and training_partner.starting_bond >= 80 and command['command_id'] in constants.SUPPORT_TYPE_TO_COMMAND_IDS[support_card_type]:
-                        partner_is_rainbow = True
-                    elif support_card_type == "group" and (
-                        util.get_group_support_id_to_passion_zone_effect_id_dict().get(support_id)
-                        in (data['chara_info'].get('chara_effect_id_array') or ())
-                    ):
-                        partner_is_rainbow = True
-                    elif support_card_type != 'friend' and grand_masters.BYERLEY_TURK in active_wisdom:
-                        partner_is_rainbow = True
+                        if (
+                            support_card_type not in ("group", "friend")
+                            and training_partner.starting_bond >= 80
+                            and command_id in constants.SUPPORT_TYPE_TO_COMMAND_IDS[support_card_type]
+                        ):
+                            partner_is_rainbow = True
+                        elif support_card_type == "group":
+                            if passion_zone_dict is None:
+                                passion_zone_dict = util.get_group_support_id_to_passion_zone_effect_id_dict()
+                            if passion_zone_dict.get(support_id) in chara_effects:
+                                partner_is_rainbow = True
+                        elif support_card_type != "friend" and grand_masters.BYERLEY_TURK in active_wisdom:
+                            partner_is_rainbow = True
 
-                    if partner_is_rainbow:
-                        rainbow_count += 1
+                        if partner_is_rainbow:
+                            rainbow_count += 1
 
-                    # Checking if Support card is Riko Kashimoto
-                    if support_id == 30036 or support_id == 10060:
+                    if support_id in (30036, 10060):
                         riko_count = 1
-                elif training_partner_id > 1000:  # TODO: Maybe 1000 < training_partner_id < 9000
+                elif training_partner_id > 1000:
                     useful_partner_count += 1
 
-
-                if training_partner_id in command.get('tips_event_partner_array', []):
+                is_hint_source = training_partner_id in tips_partner_set
+                if is_hint_source:
                     tip_gains_total.append(training_partner.hint_bond)
                     tip_gains_useful.append(training_partner.hint_useful_bond)
 
@@ -622,7 +865,7 @@ class HelperTable():
                     continue
 
                 unity_display = get_modern_unity_partner_state(
-                    training_partner_id, command, team_eval_dict
+                    training_partner_id, command, team_eval_dict, unity_sets=unity_sets
                 )
                 partner_is_support = (
                     isinstance(training_partner_id, int)
@@ -632,70 +875,38 @@ class HelperTable():
                 show_director = (
                     training_partner_id == 102
                     and unique_skill_warning
-                    and unique_skill_warning['director_bond']
-                    < unique_skill_warning['director_bond_required']
+                    and unique_skill_warning["director_bond"] < unique_skill_warning["director_bond_required"]
                 )
-                if (
-                    not partner_is_support
-                    and not unity_display['show_npc']
-                    and not show_director
-                    and not gm_portrait
-                ):
+                if not (partner_is_support or unity_display["show_npc"] or show_director or gm_portrait):
                     continue
 
                 portrait = gm_portrait or {
                     "name": chara_name_dict.get(training_partner.chara_id) or f"Partner {training_partner_id}",
                     "img": training_partner.img,
                 }
-
-                is_hint_source = training_partner_id in command.get(
-                    'tips_event_partner_array', []
+                hint_details = (
+                    _build_modern_hint_details(
+                        portrait["name"],
+                        training_partner.support_card_id,
+                        support_hint_pools,
+                        hinted_skill_levels,
+                        acquired_skill_ids,
+                    )
+                    if is_hint_source
+                    else None
                 )
-                hint_details = None
-                if is_hint_source:
-                    hint_skills = []
-                    if training_partner.support_card_id is not None:
-                        for pool_entry in support_hint_pools.get(
-                            training_partner.support_card_id, ()
-                        ):
-                            hinted_level = hinted_skill_levels.get(
-                                (pool_entry.get('group_id'), pool_entry.get('rarity')),
-                                0,
-                            )
-                            hint_skills.append({
-                                "name": pool_entry.get('name') or "Unknown skill",
-                                "granted_level": pool_entry.get('granted_level', 0),
-                                "hinted": hinted_level > 0,
-                                "hint_level": hinted_level,
-                                "acquired": pool_entry.get('skill_id') in acquired_skill_ids,
-                            })
-                        unavailable_message = (
-                            "No skill hint pool is available for this support."
-                            if not hint_skills else ""
-                        )
-                    else:
-                        unavailable_message = "Skill hint pools are unavailable for NPCs."
-
-                    hint_details = {
-                        "title": portrait["name"],
-                        "message": unavailable_message,
-                        "skills": hint_skills,
-                    }
-
                 partner_views.append({
                     **portrait,
                     "bond": training_partner.starting_bond,
-                    "show_bond": training_partner_id < 100 or (
-                        training_partner_id == 102 and scenario_id not in (6,)
-                    ),
+                    "show_bond": training_partner_id < 100 or (training_partner_id == 102 and scenario_id != 6),
                     "hint": is_hint_source,
                     "hint_details": hint_details,
                     "rainbow": partner_is_rainbow,
-                    "unity": unity_display['unity'],
-                    "near_ready": unity_display['near_ready'],
-                    "unity_charge": unity_display['unity_charge'],
-                    "spirit_burst": unity_display['spirit_burst'],
-                    "extreme_burst": unity_display['extreme_burst'],
+                    "unity": unity_display["unity"],
+                    "near_ready": unity_display["near_ready"],
+                    "unity_charge": unity_display["unity_charge"],
+                    "spirit_burst": unity_display["spirit_burst"],
+                    "extreme_burst": unity_display["extreme_burst"],
                 })
 
             unity_partner_count = 0
@@ -703,29 +914,20 @@ class HelperTable():
             spirit_burst_partner_count = 0
             extreme_spirit_burst_partner_count = 0
             unity_near_explode_partner_count = 0
-            if 'team_data_set' in data:
-                for partner_id  in command.get('guide_event_partner_array', []):
-                    # find partner in the evaluation_info_array
+            if "team_data_set" in data:
+                for partner_id in command.get("guide_event_partner_array") or ():
                     entry = team_eval_dict.get(partner_id)
-
-                    # "Useful" is count of partners not yet exploded
                     if entry and entry.get("soul_event_state") == 0:
                         useful_unity_partner_count += 1
-                    # One step away from being full
-                    if entry and entry.get('soul_threshold_id') == 4:
+                    if entry and entry.get("soul_threshold_id") == 4:
                         unity_near_explode_partner_count += 1
                     unity_partner_count += 1
-                for _ in command.get('soul_event_partner_array', []):
-                    # TODO: Should a spirit burst parner be considered a useful partner?
-                    unity_partner_count += 1
-                    spirit_burst_partner_count += 1
-                for _ in command.get('sp_soul_event_partner_array') or []:
-                    unity_partner_count += 1
-                    extreme_spirit_burst_partner_count += 1
+                spirit_burst_partner_count = len(command.get("soul_event_partner_array") or ())
+                extreme_spirit_burst_partner_count = len(command.get("sp_soul_event_partner_array") or ())
+                unity_partner_count += spirit_burst_partner_count + extreme_spirit_burst_partner_count
 
             total_bond = sum(bond_gains_total)
             useful_bond = sum(bond_gains_useful)
-            
             if grand_masters.GODOLPHIN_BARB in active_wisdom:
                 total_bond += sum(tip_gains_total)
                 useful_bond += sum(tip_gains_useful)
@@ -733,374 +935,97 @@ class HelperTable():
                 total_bond += max(tip_gains_total)
                 useful_bond += max(tip_gains_useful)
 
-            current_stats = data['chara_info'].get(constants.COMMAND_ID_TO_KEY[command['command_id']], 0)
-
             gl_tokens = {token_type: 0 for token_type in constants.GL_TOKEN_LIST}
-            # Grand Live tokens
-            if 'live_data_set' in data:
-                for token_data in command.get('performance_inc_dec_info_array', []):
-                    gl_tokens[constants.GL_TOKEN_LIST[token_data['performance_type']-1]] += token_data['value']
+            if "live_data_set" in data:
+                for token_data in command.get("performance_inc_dec_info_array") or ():
+                    gl_tokens[constants.GL_TOKEN_LIST[token_data["performance_type"] - 1]] += token_data["value"]
 
-
-            # L'Arc star gauge
             arc_gauge_gain = 0
-            if 'arc_data_set' in data:
-                # Aptitude points
-                if 'add_global_exp' in command:
-                    arc_aptitude_gain += command['add_global_exp']
-
-
-                arc_eval_dict = {partner_data['target_id']: partner_data['chara_id'] for partner_data in data['arc_data_set']['evaluation_info_array']}
-
-                for arc_chara_id in [arc_eval_dict[partner_id] for partner_id in command.get('training_partner_array', [])]:
+            arc_aptitude_gain = 0
+            if "arc_data_set" in data:
+                arc_aptitude_gain += command.get("add_global_exp", 0)
+                for partner_id in command.get("training_partner_array") or ():
+                    arc_chara_id = arc_eval_by_target.get(partner_id)
                     if arc_chara_id in arc_charas:
-                        arc_chara = arc_charas[arc_chara_id]
-                        arc_gauge_gain += min(1 + rainbow_count, 3 - arc_chara['rival_boost'])  # TODO: Try to avoid doing this right after a match is done?
+                        arc_gauge_gain += min(1 + rainbow_count, 3 - arc_charas[arc_chara_id]["rival_boost"])
 
-                # Override row data for SS Match
-                if command['command_id'] == "ss_match":
-                    # Partners
-                    rival_dict = {rival['chara_id']: rival for rival in data['arc_data_set']['arc_rival_array']}
-                    selection_list = data['arc_data_set']['selection_info']['selection_rival_info_array']
+                if command_id == "ss_match":
+                    selection_list = data["arc_data_set"]["selection_info"]["selection_rival_info_array"]
                     partner_count = len(selection_list)
                     useful_partner_count = partner_count
-
                     for rival in selection_list:
-                        rival_data = rival_dict[rival['chara_id']]
-                        effect_data = rival_data['selection_peff_array'][0]
-                        effect_type = effect_data['effect_group_id']
-
-                        if effect_type == 3:
-                            # Energy recovery
+                        effect_type = arc_charas[rival["chara_id"]]["selection_peff_array"][0]["effect_group_id"]
+                        if effect_type in (3, 4, 5):
                             gained_energy += 20
-
-                        elif effect_type == 4:
-                            # Max energy up & Energy recovery
-                            gained_energy += 20
-
-                        elif effect_type == 5:
-                            # Motivation up & Energy recovery
-                            gained_energy += 20
-
                         elif effect_type == 6:
-                            # Star Gauge refill
                             arc_gauge_gain += 3
-                        
                         elif effect_type == 7:
-                            # Aptitude points
                             arc_aptitude_gain += 50
 
             gained_energy = min(gained_energy, max_energy - energy)
 
+            onsen_points_gain = (
+                sum(dig_info["dig_value"] for dig_info in (command.get("dig_info_array") or ()))
+                if "onsen_data_set" in data and "dig_info_array" in command
+                else 0
+            )
+            team_member_info_array = (
+                command.get("team_member_info_array", []) if "breeders_data_set" in data else {}
+            )
+            spirit_id, spirit_boost = gm_training_offers.get(command_id, (None, False))
 
-            # UAF Ready GO!
-            uaf_sport_rank = {}
-            uaf_sport_gain = {}
-            uaf_current_active_effects = {}
-            uaf_current_active_bonus = 0
-            uaf_sport_competition = {}
-            uaf_sport_rank_total = {2100: 0, 2200: 0, 2300: 0}
-            uaf_required_rank_for_turn = {}
-            uaf_current_required_rank = -1
-            uaf_consultations_left = 0
-            
-            if 'sport_data_set' in data:
-                sport_levels = data['sport_data_set'].get('training_array', [])
-                uaf_sport_rank = {item['command_id']: item['sport_rank'] for item in sport_levels}
-                uaf_sport_compeition_win = data['sport_data_set'].get('competition_result_array', [])
-                
-                uaf_active_effects = data['sport_data_set'].get('compe_effect_id_array', [])
-                uaf_effects = mdb.get_uaf_training_effects()
-                
-                for effect_id in uaf_active_effects:
-                    key = str(effect_id)[0]
-                    value = uaf_effects.get(effect_id)
-
-                    if value is not None:
-                        uaf_current_active_effects[key] = value
-                        uaf_current_active_bonus += value
-                    
-                group_counts = {'1': 0, '2': 0, '3': 0} # Janky hacky
-                
-                for competition in uaf_sport_compeition_win:
-                    if competition.get("result_state") == 1:
-                        for win_command_id in competition.get("win_command_id_array", []):
-                            group = str(win_command_id)[1]
-                            if group in group_counts:
-                                group_counts[group] += 1
-                
-                uaf_sport_competition = f"{group_counts['1']}/{group_counts['2']}/{group_counts['3']}"
-
-                uaf_consultations_left = len(data['sport_data_set'].get('item_id_array', []))
-                
-                uaf_required_rank_for_turn = mdb.get_uaf_required_rank_for_turn()
-                uaf_required_rank_for_turn.sort(key=lambda x: x[0], reverse=1)
-                
-                for row in uaf_required_rank_for_turn:
-                    if turn <= row[0]:
-                        uaf_current_required_rank = row[1]
-                
-                # Calculate totals for each base
-                for command_id, rank in uaf_sport_rank.items():
-                    base = command_id - (command_id % 100)  # Get the base (2100, 2200, 2300, etc.)
-                    uaf_sport_rank_total[base] += rank
-                        
-                command_info_array = data['sport_data_set']['command_info_array']
-                
-                # Extract and sort gain information
-                gain_info_list = []
-                for command_info in command_info_array:
-                    for gain_info in command_info['gain_sport_rank_array']:
-                        command_id = gain_info['command_id']
-                        gain_rank = gain_info['gain_rank']
-                        gain_info_list.append((command_id, gain_rank))
-                        
-                # Sort the list by the last digit of command_id and convert it back to dictionary
-                gain_info_list.sort(key=lambda x: x[0] % 10)
-                uaf_sport_gain = {command_id: gain_rank for command_id, gain_rank in gain_info_list}
-
-            # Onsen
-            if 'onsen_data_set' in data:
-                if 'dig_info_array' in command:
-                    onsen_points_gain += sum(dig_info['dig_value'] for dig_info in command.get('dig_info_array', []))
-
-            # Beyond Dreams (Breeder's Cup)
-            has_ssr_casino_drive = False
-            if 'breeders_data_set' in data:
-                team_member_info_array = command.get('team_member_info_array', [])
-                #rank_up_predict = command['rank_up_predict']
-                for card in data['chara_info']['support_card_array']:
-                    if card["support_card_id"] == 30290:
-                        has_ssr_casino_drive = True
-                        break
-
-            spirit_id, spirit_boost = gm_training_offers.get(command['command_id'], (None, False))
-            command_info[command['command_id']] = {
-                'scenario_id': scenario_id,
-                'current_stats': current_stats,
-                'level': level,
-                'partner_count': partner_count,
-                'useful_partner_count': useful_partner_count,
-                'failure_rate': failure_rate,
-                'gained_stats': gained_stats,
-                'gained_skillpt': gained_skillpt,
-                'num_hints': num_hints,
-                'total_bond': total_bond,
-                'useful_bond': useful_bond,
-                'gained_energy': gained_energy,
-                'rainbow_count': rainbow_count,
-                'gm_fragment': spirit_id,
-                'gm_fragment_double': spirit_boost,
-                'gl_tokens': gl_tokens,
-                'arc_gauge_gain': arc_gauge_gain,
-                'arc_aptitude_gain': arc_aptitude_gain,
-                'uaf_sport_gain': uaf_sport_gain,
-                'onsen_points_gain': onsen_points_gain,
-                'unity_partner_count': unity_partner_count,
-                'useful_unity_partner_count': useful_unity_partner_count,
-                'spirit_burst_partner_count': spirit_burst_partner_count,
-                'extreme_spirit_burst_partner_count': extreme_spirit_burst_partner_count,
-                'team_member_info_array': team_member_info_array,
-                'has_ssr_casino_drive': has_ssr_casino_drive,
-                'turn': turn,
-                'unity_near_explode_partner_count': unity_near_explode_partner_count,
-                'riko_count': riko_count,
+            entry = {
+                "scenario_id": scenario_id,
+                "current_stats": chara_info.get(constants.COMMAND_ID_TO_KEY[command_id], 0),
+                "level": command.get("level", 0),
+                "partner_count": partner_count,
+                "useful_partner_count": useful_partner_count,
+                "failure_rate": command.get("failure_rate", 0),
+                "gained_stats": gained_stats,
+                "gained_skillpt": gained_skillpt,
+                "num_hints": num_hints,
+                "total_bond": total_bond,
+                "useful_bond": useful_bond,
+                "gained_energy": gained_energy,
+                "rainbow_count": rainbow_count,
+                "gm_fragment": spirit_id,
+                "gm_fragment_double": spirit_boost,
+                "gl_tokens": gl_tokens,
+                "arc_gauge_gain": arc_gauge_gain,
+                "arc_aptitude_gain": arc_aptitude_gain,
+                "uaf_sport_gain": uaf_data["uaf_sport_gain"],
+                "onsen_points_gain": onsen_points_gain,
+                "unity_partner_count": unity_partner_count,
+                "useful_unity_partner_count": useful_unity_partner_count,
+                "spirit_burst_partner_count": spirit_burst_partner_count,
+                "extreme_spirit_burst_partner_count": extreme_spirit_burst_partner_count,
+                "team_member_info_array": team_member_info_array,
+                "has_ssr_casino_drive": has_ssr_casino_drive,
+                "turn": turn,
+                "unity_near_explode_partner_count": unity_near_explode_partner_count,
+                "riko_count": riko_count,
             }
             if modern:
-                command_info[command['command_id']]['partners'] = partner_views
+                entry["partners"] = partner_views
+            command_info[constants.COMMAND_ID_TO_KEY[command_id]] = entry
 
-        # Simplify everything down to a dict with only the keys we care about.
-        # No distinction between normal and summer training.
-        command_info = {
-            constants.COMMAND_ID_TO_KEY[command_id]: command_info[command_id]
-            for command_id in command_info
-            if command_id in constants.COMMAND_ID_TO_KEY
-        }
+        scheduled_races = _build_scheduled_races(data)
+        gl_stats = data["live_data_set"]["live_performance_info"] if "live_data_set" in data else {}
 
-        self.carrotjuicer.runtime_extensions.enrich_training_commands(
-            data,
-            command_info,
-        )
+        arc_aptitude_points = 0
+        arc_expectation_gauge = 0
+        arc_supporter_points = 0
+        if "arc_data_set" in data:
+            arc_info = data["arc_data_set"]["arc_info"]
+            arc_aptitude_points = arc_info["global_exp"]
+            arc_expectation_gauge = arc_info["approval_rate"]
+            arc_supporter_points = arc_charas[chara_id]["approval_point"]
 
+        gff_data = _extract_gff_data(data, command_info)
+        _apply_post_scenario_command_updates(data, command_info)
+        mant_data = _extract_mant_data(data)
 
-        # Process scheduled races
-        scheduled_races = []
-        if 'reserved_race_array' in data:
-            race_names = mdb.get_race_program_name_dict()
-            for race_data in data['reserved_race_array'][0]['race_array']:
-                program_data = mdb.get_program_id_data(race_data['program_id'])
-                if not program_data:
-                    util.show_warning_box(f"Could not get program data for program_id {race_data['program_id']}")
-                    continue
-                
-                if program_data['base_program_id'] != 0:
-                    program_data = mdb.get_program_id_data(program_data['base_program_id'])
-                
-                if not program_data:
-                    util.show_warning_box(f"Could not get program data for program_id {race_data['program_id']}")
-                    continue
-
-                year = race_data['year'] - 1
-                month = program_data['month'] - 1
-                half = program_data['half'] - 1
-                s_turn = 24 * year
-                s_turn += month * 2
-                s_turn += half
-                s_turn += 1
-                thumbnail_id = program_data.get("race_thumbnail_id")
-                thumb_url = util.get_helper_artwork_url(f"race_banners/{thumbnail_id}.webp")
-
-                scheduled_races.append({
-                    "turn": s_turn,
-                    "fans": program_data['need_fan_count'],
-                    "thumb_url": thumb_url,
-                    "name": race_names.get(program_data["id"], "Scheduled race"),
-                })
-            
-            scheduled_races.sort(key=lambda x: x['turn'])
-
-        # Grand Live Stats
-        gl_stats = {}
-        if 'live_data_set' in data:
-            gl_stats = data['live_data_set']['live_performance_info']
-
-        # Project L'Arc Stats
-        if 'arc_data_set' in data:
-            arc_aptitude_points = data['arc_data_set']['arc_info']['global_exp']
-            arc_expectation_gauge = data['arc_data_set']['arc_info']['approval_rate']
-            arc_supporter_points = arc_charas[chara_id]['approval_point']
-        
-        # Great Food Festival
-        gff_great_success = 0
-        gff_success_point = 0
-        gff_cooking_point = 0
-        gff_tasting_thres = 0
-        gff_tasting_great_thres = 0
-        gff_vegetables = {}
-        gff_field_point = [0, 0]
-        if 'cook_data_set' in data:
-            cook_data = data['cook_data_set']
-            gff_cooking_point = cook_data['cook_info']['cooking_friends_power']
-            gff_great_success = mdb.get_cooking_success_rate(gff_cooking_point)
-            gff_success_point = cook_data['cook_info']['cooking_success_point']
-            if gff_success_point >= 1500:
-                gff_great_success = 100
-            gff_tasting_thres, gff_tasting_great_thres = mdb.get_cooking_tasting_success_thresholds(data['chara_info']['turn'])
-            gff_field_point[0] = cook_data['cook_info']['care_point']
-            gff_field_point[1] = cook_data['care_point_gain_num']
-
-            # Vegetables
-            for veg_data in cook_data['material_info_array']:
-                veg_dict = {
-                    "id": veg_data['material_id'],
-                    "count": veg_data['num'],
-                    "max": 0,
-                    "level": 0,
-                    "harvest": 0,
-                    "img": constants.GFF_VEG_ID_TO_IMG_ID[veg_data['material_id']],
-                    "commands": {}
-                }
-                gff_vegetables[veg_data['material_id']] = veg_dict
-            
-            for fac_data in cook_data['facility_info_array']:
-                fac_id = fac_data['facility_id']
-                veg_dict = gff_vegetables[fac_id]
-                veg_dict['level'] = fac_data['facility_level']
-                veg_dict['max'] = mdb.get_cooking_vegetable_max_count(veg_dict['id'], veg_dict['level'])
-            
-            for harvest_data in cook_data['material_harvest_info_array']:
-                veg_id = harvest_data['material_id']
-                veg_dict = gff_vegetables[veg_id]
-                veg_dict['harvest'] = harvest_data['harvest_num']
-            
-            for command_data in cook_data.get('command_material_care_info_array', []):
-                if not command_data['command_type'] == 1:
-                    continue
-                
-                command_id = command_data['command_id']
-                cur_harvest_info = copy.deepcopy(command_data['material_harvest_info_array'])
-                for harvest_info in cur_harvest_info:
-                    veg_id = harvest_info['material_id']
-                    veg_dict = gff_vegetables[veg_id]
-                    harvest_info['harvest_num'] -= veg_dict['harvest']
-                    harvest_info['img'] = veg_dict['img']
-                command_info[constants.COMMAND_ID_TO_KEY[command_id]]['material_harvest_info_array'] = cur_harvest_info
-
-        # Run! Mecha Umamusume
-        if 'mecha_data_set' in data:
-            mecha_data = data['mecha_data_set']
-            for command_data in mecha_data.get('command_info_array', []):
-                command_id = command_data['command_id']
-                command_key = constants.COMMAND_ID_TO_KEY.get(command_id, None)
-                if command_key and command_key in command_info and 'point_up_info_array' in command_data:
-                    command_info[command_key]['point_up_info_array'] = command_data['point_up_info_array']
-
-
-        # Design Your Island
-        if 'pioneer_data_set' in data:
-            dyi_data = data['pioneer_data_set']
-            for command_data in dyi_data.get('command_info_array', []):
-                command_id = command_data['command_id']
-                command_key = constants.COMMAND_ID_TO_KEY.get(command_id, None)
-                if command_key and command_key in command_info and 'params_inc_dec_info_array' in command_data and command_data['params_inc_dec_info_array'] is not None:
-                    command_info[command_key]['params_inc_dec_info_array'] = command_data['params_inc_dec_info_array']
-                    #logger.info(f"Command {command_key} : {command_data['params_inc_dec_info_array']}")
-            for point_gain_data in dyi_data.get('pioneer_point_gain_info_array', []):
-                command_id = point_gain_data['command_id']
-                command_key = constants.COMMAND_ID_TO_KEY.get(command_id, None)
-                if command_key is None:
-                    continue
-                gain_num = point_gain_data['gain_num']
-                #logger.info(f'Point gain {command_key} ({command_id}) : {gain_num}')
-                command_info[constants.COMMAND_ID_TO_KEY[command_id]]['pioneer_point_gain_info_array'] = gain_num
-            #Remove the ticket column if:
-            #  the column exists AND
-            #    the command does not exist
-            #    the command is disabled
-            if constants.COMMAND_ID_TO_KEY[3101] in command_info and \
-                    (not any(command['command_id'] == 3101 for command in data['home_info']['command_info_array'])  or
-                      any(command['command_id'] == 3101 and command['is_enable'] == 0 for command in data['home_info']['command_info_array'])):
-            #        not any(data['command_id'] == 3101 for data in dyi_data.get('pioneer_point_gain_info_array', [])) and\
-            #        not any(data['command_id'] == 3101 for data in dyi_data.get('command_info_array', [])):
-                del command_info[constants.COMMAND_ID_TO_KEY[3101]]
-
-
-        # MANT
-        races = []
-        pick_up_item_info_array = []
-        user_item_info_array = []
-        rival_race_info_array = []
-        coin_num = -1
-        sale_value = 0
-        uma_aptitudes = {}
-        if "free_data_set" in data:
-            free_data = data['free_data_set']
-            if 'coin_num' in free_data:
-                coin_num = free_data['coin_num']
-            if 'sale_value' in free_data:
-                sale_value = free_data['sale_value']
-            # Shop (shop_item_id, item_id, coin_num, original_coin_num, item_buy_num (1=sold out), limit_buy_count, limit_turn)
-            if 'pick_up_item_info_array' in free_data and free_data['pick_up_item_info_array'] is not None:
-                pick_up_item_info_array = free_data['pick_up_item_info_array']
-            # Inventory (item_id, num)
-            if 'user_item_info_array' in free_data and free_data['user_item_info_array'] is not None:
-                user_item_info_array = free_data['user_item_info_array']
-            # List of rivals for this turn (program_id, chara_id)
-            if 'rival_race_info_array' in free_data:
-                rival_race_info_array = free_data['rival_race_info_array']
-        if "race_condition_array" in data:
-            races = data['race_condition_array']
-        if "chara_info" in data:
-            chara_info = data['chara_info']
-            uma_aptitudes["proper_ground_turf"] = chara_info['proper_ground_turf']
-            uma_aptitudes["proper_ground_dirt"] = chara_info['proper_ground_dirt']
-            uma_aptitudes["proper_distance_short"] = chara_info['proper_distance_short']
-            uma_aptitudes["proper_distance_mile"] = chara_info['proper_distance_mile']
-            uma_aptitudes["proper_distance_middle"] = chara_info['proper_distance_middle']
-            uma_aptitudes["proper_distance_long"] = chara_info['proper_distance_long']
-
-
-
+        self.carrotjuicer.runtime_extensions.enrich_training_commands(data, command_info)
 
         main_info = {
             "turn": turn,
@@ -1116,64 +1041,34 @@ class HelperTable():
             "arc_aptitude_points": arc_aptitude_points,
             "arc_expectation_gauge": arc_expectation_gauge,
             "arc_supporter_points": arc_supporter_points,
-            "uaf_sport_ranks": uaf_sport_rank,
-            "uaf_sport_rank_total": uaf_sport_rank_total,
-            "uaf_current_required_rank": uaf_current_required_rank,
-            "uaf_current_active_effects": uaf_current_active_effects,
-            "uaf_current_active_bonus": uaf_current_active_bonus,
-            "uaf_sport_competition": uaf_sport_competition,
-            "uaf_consultations_left": uaf_consultations_left,
-            "gff_great_success": gff_great_success,
-            "gff_success_point": gff_success_point,
-            "gff_cooking_point": gff_cooking_point,
-            "gff_tasting_thres": gff_tasting_thres,
-            "gff_tasting_great_thres": gff_tasting_great_thres,
-            "gff_vegetables": gff_vegetables,
-            "gff_field_point": gff_field_point,
+            "uaf_sport_ranks": uaf_data["uaf_sport_ranks"],
+            "uaf_sport_rank_total": uaf_data["uaf_sport_rank_total"],
+            "uaf_current_required_rank": uaf_data["uaf_current_required_rank"],
+            "uaf_current_active_effects": uaf_data["uaf_current_active_effects"],
+            "uaf_current_active_bonus": uaf_data["uaf_current_active_bonus"],
+            "uaf_sport_competition": uaf_data["uaf_sport_competition"],
+            "uaf_consultations_left": uaf_data["uaf_consultations_left"],
+            **gff_data,
             "eval_dict": eval_dict,
             "all_commands": all_commands,
-            'races': races,
-            'uma_aptitudes': uma_aptitudes,
-            'pick_up_item_info_array': pick_up_item_info_array,
-            'user_item_info_array': user_item_info_array,
-            'rival_race_info_array': rival_race_info_array,
-            'coin_num': coin_num,
-            'sale_value': sale_value
+            **mant_data,
         }
         if scenario_id == 5:
             main_info.update(grand_masters.insight_tree(venus_data, chara_name_dict, active_wisdom))
             main_info["gm_action_fragments"] = gm_action_fragments
         if modern:
             main_info.update({
-                "scenario_name": constants.SCENARIO_DICT.get(
-                    scenario_id, f"Scenario {scenario_id}"
-                ),
-                "trainee_name": chara_name_dict.get(
-                    chara_id, f"Character {chara_id}"
-                ),
-                "motivation": constants.MOTIVATION_DICT.get(
-                    data['chara_info'].get('motivation'), "Unknown"
-                ),
+                "scenario_name": constants.SCENARIO_DICT.get(scenario_id, f"Scenario {scenario_id}"),
+                "trainee_name": chara_name_dict.get(chara_id, f"Character {chara_id}"),
+                "motivation": constants.MOTIVATION_DICT.get(chara_info.get("motivation"), "Unknown"),
                 "stats": {
-                    stat: data['chara_info'].get(stat, 0)
+                    stat: chara_info.get(stat, 0)
                     for stat in ("speed", "stamina", "power", "guts", "wiz")
                 },
-                "g1_races": get_modern_g1_races(races),
+                "g1_races": get_modern_g1_races(mant_data["races"]),
             })
-
-        # Update preset if needed.
-        if self.carrotjuicer.threader.settings['training_helper_table_scenario_presets_enabled']:
-            scenario_preset = self.carrotjuicer.threader.settings['training_helper_table_scenario_presets'].get(str(scenario_id), None)
-            if scenario_preset and self.selected_preset.name != scenario_preset:
-                self.selected_preset = self.carrotjuicer.threader.settings.get_preset_with_name(scenario_preset)
-        else:
-            general_preset = self.carrotjuicer.threader.settings['training_helper_table_preset']
-            if self.selected_preset.name != general_preset:
-                self.selected_preset = self.carrotjuicer.threader.settings.get_preset_with_name(general_preset)
 
         self.show_schedule_optimizer_button = self.selected_preset.show_schedule_optimizer_button(main_info)
         if modern:
-            return self.selected_preset.generate_modern_overlay(
-                main_info, command_info
-            )
+            return self.selected_preset.generate_modern_overlay(main_info, command_info)
         return self.selected_preset.generate_overlay(main_info, command_info)

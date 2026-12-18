@@ -13,6 +13,7 @@ import settings_elements as se
 import helper_table_defaults as htd
 import helper_table_elements as hte
 import helper_theme
+import runtime_extensions
 
 
 _SETTINGS_SAVE_LOCK = threading.RLock()
@@ -41,6 +42,7 @@ class DefaultSettings(se.NewSettings):
             se.SettingType.STRING,
             hidden=True
         ),
+        **runtime_extensions.get_extra_settings(),
         "save_packets": se.Setting(
             "Save packets.",
             "Save incoming/outgoing packets to json. (For debugging purposes)",
@@ -122,6 +124,13 @@ class DefaultSettings(se.NewSettings):
             True,
             se.SettingType.BOOL,
             tab="Position"
+        ),
+        "gm_insight_tree_open": se.Setting(
+            "Expand Insight Tree details",
+            "Remember whether the Grand Masters Insight Tree dropdown is expanded.",
+            True,
+            se.SettingType.BOOL,
+            hidden=True,
         ),
         "skills_position": se.Setting(
             "Skills browser position",

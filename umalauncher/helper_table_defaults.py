@@ -1,21 +1,86 @@
 from enum import Enum
-import copy
-import helper_table_elements as hte
-import util
-import settings_elements as se
 import constants
-from loguru import logger
+import helper_table_elements as hte
+import runtime_extensions
+import settings_elements as se
+import util
+
+
+def _first_facility(game_state):
+    return next(iter(game_state.values())) if game_state else None
+
+
+def _make_highlight_max_settings(class_name, subject, verb="with the most", extra_settings=None):
+    settings_map = {
+        "highlight_max": se.Setting(
+            "Highlight max",
+            f"Highlights the facility {verb} {subject}.",
+            True,
+            se.SettingType.BOOL,
+        ),
+        "highlight_max_color": se.Setting(
+            "Highlight max color",
+            f"The color to use to highlight the facility {verb} {subject}.",
+            "#90EE90",
+            se.SettingType.COLOR,
+        ),
+    }
+    if extra_settings:
+        settings_map.update(extra_settings)
+    return type(class_name, (se.NewSettings,), {"_settings": settings_map})
+
+
+class _HighlightMaxRow(hte.Row):
+    """Shared base for numeric facility rows that highlight the maximum value."""
+
+    scenario_id = None
+    settings_cls = None
+
+    def __init__(self):
+        super().__init__()
+        if self.settings_cls is not None:
+            self.settings = self.settings_cls()
+
+    def _matches_scenario(self, game_state):
+        first = _first_facility(game_state)
+        if first is None:
+            return False
+        return self.scenario_id is None or first["scenario_id"] == self.scenario_id
+
+    def _extract_value(self, command_key, command):
+        raise NotImplementedError
+
+    def _generate_cells(self, game_state) -> list[hte.Cell]:
+        if not self._matches_scenario(game_state):
+            return []
+
+        values = [self._extract_value(key, command) for key, command in game_state.items()]
+        max_value = max(values)
+        highlight_max = bool(self.settings and self.settings.highlight_max.value and max_value > 0)
+        highlight_color = self.settings.highlight_max_color.value if highlight_max else None
+
+        cells = [hte.Cell(self.short_name, title=self.description)]
+        for value in values:
+            if highlight_max and value == max_value:
+                cells.append(hte.Cell(value, bold=True, color=highlight_color))
+            else:
+                cells.append(hte.Cell(value))
+        return cells
+
 
 def compensate_overcap(game_state, command):
-    # Compensate for overcapped stats by doubling any gained stats that bring the current stats over 1200.
-    current_stats = {command_type: game_state[command_type]['current_stats'] for command_type in game_state}
-    gained_stats = copy.deepcopy(command['gained_stats'])
-    for stat in current_stats:
-        if current_stats[stat] + gained_stats[stat] > 1200:
-            stats_until_1200 = max(1200 - current_stats[stat], 0)
-            gained_stats[stat] = stats_until_1200 + (gained_stats[stat] - stats_until_1200) * 2
-
-    return gained_stats
+    """Compensate for overcapped stats by doubling gains past 1200."""
+    gained_stats = command["gained_stats"]
+    result = dict(gained_stats)
+    for stat, facility in game_state.items():
+        if stat not in result:
+            continue
+        current = facility["current_stats"]
+        gain = result[stat]
+        if current + gain > 1200:
+            stats_until_1200 = max(1200 - current, 0)
+            result[stat] = stats_until_1200 + (gain - stats_until_1200) * 2
+    return result
 
 
 class CurrentStatsRow(hte.Row):
@@ -25,11 +90,7 @@ class CurrentStatsRow(hte.Row):
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
         cells = [hte.Cell(self.short_name, title=self.description)]
-
-        for command in game_state.values():
-            gained_stats = command['current_stats']
-            cells.append(hte.Cell(gained_stats))
-
+        cells.extend(hte.Cell(command["current_stats"]) for command in game_state.values())
         return cells
 
 
@@ -68,22 +129,21 @@ class GainedStatsSettings(se.NewSettings):
         ),
     }
 
+
 def make_gained_stats_text(gained_stats, gained_stats_compensated, highlight_color="#90EE90", highlight=0):
-    stats_highlight_span_open = f"<span style=\"font-weight: bold; color: {highlight_color};\">"
-    stats_highlight_span_close = "</span>"
+    span_open = f'<span style="font-weight: bold; color: {highlight_color};">'
+    span_close = "</span>"
 
     if gained_stats_compensated == gained_stats:
         if highlight < 1:
             return f"{gained_stats}"
-        else:
-            return f"{stats_highlight_span_open}{gained_stats}{stats_highlight_span_close}"
-    else:
-        if highlight == 1:
-            return f"{stats_highlight_span_open}{gained_stats}{stats_highlight_span_close} ({gained_stats_compensated})"
-        elif highlight == 2:
-            return f"{gained_stats} ({stats_highlight_span_open}{gained_stats_compensated}{stats_highlight_span_close})"
-        else:
-            return f"{gained_stats} ({gained_stats_compensated})"
+        return f"{span_open}{gained_stats}{span_close}"
+    if highlight == 1:
+        return f"{span_open}{gained_stats}{span_close} ({gained_stats_compensated})"
+    if highlight == 2:
+        return f"{gained_stats} ({span_open}{gained_stats_compensated}{span_close})"
+    return f"{gained_stats} ({gained_stats_compensated})"
+
 
 class GainedStatsRow(hte.Row):
     long_name = "Stats gained total"
@@ -98,47 +158,53 @@ class GainedStatsRow(hte.Row):
         return 68 if self.settings.displayed_value.value == 2 else 44
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
+        if not game_state:
+            return []
         cells = [hte.Cell(self.short_name, title=self.description)]
+        displayed_value = self.settings.displayed_value.value
+        include_sp = self.settings.enable_skillpts.value
+        need_compensated = displayed_value != 0
 
         all_gained_stats = []
         all_gained_stats_compensated = []
         for command in game_state.values():
-            gained_stats = sum(command['gained_stats'].values())
-            gained_stats_compensated = sum(compensate_overcap(game_state, command).values())
-            if self.settings.enable_skillpts.value:
-                gained_stats += command['gained_skillpt']
-                gained_stats_compensated += command['gained_skillpt']
-            all_gained_stats.append(gained_stats)
-            all_gained_stats_compensated.append(gained_stats_compensated)
+            raw_total = sum(command["gained_stats"].values())
+            comp_total = sum(compensate_overcap(game_state, command).values()) if need_compensated else raw_total
+            if include_sp:
+                raw_total += command["gained_skillpt"]
+                comp_total += command["gained_skillpt"]
+            all_gained_stats.append(raw_total)
+            all_gained_stats_compensated.append(comp_total)
 
-        if self.settings.highlight_max_overcapped.value and self.settings.displayed_value.value == 2 or self.settings.displayed_value.value == 1:
-            max_gained_stats = max(all_gained_stats_compensated)
-        else:
-            max_gained_stats = max(all_gained_stats)
+        use_compensated_max = (
+            displayed_value == 1
+            or (displayed_value == 2 and self.settings.highlight_max_overcapped.value)
+        )
+        max_gained = max(all_gained_stats_compensated if use_compensated_max else all_gained_stats)
+        highlight_max = self.settings.highlight_max.value
+        highlight_color = self.settings.highlight_color.value
 
-        for i, gained_stats in enumerate(all_gained_stats):
-            gained_stats_compensated = all_gained_stats_compensated[i]
-            if self.settings.highlight_max.value:
-                if self.settings.displayed_value.value == 2:
-                    if self.settings.highlight_max_overcapped.value and gained_stats_compensated == max_gained_stats:
-                        cells.append(hte.Cell(make_gained_stats_text(gained_stats, gained_stats_compensated, self.settings.highlight_color.value, highlight=2)))
-                        continue
-                    elif not self.settings.highlight_max_overcapped.value and gained_stats == max_gained_stats:
-                        cells.append(hte.Cell(make_gained_stats_text(gained_stats, gained_stats_compensated, self.settings.highlight_color.value, highlight=1)))
-                        continue
-                elif self.settings.displayed_value.value == 0 and gained_stats == max_gained_stats:
-                    cells.append(hte.Cell(gained_stats, bold=True, color=self.settings.highlight_color.value))
-                    continue
-                elif self.settings.displayed_value.value == 1 and gained_stats_compensated == max_gained_stats:
-                    cells.append(hte.Cell(gained_stats_compensated, bold=True, color=self.settings.highlight_color.value))
-                    continue
-
-            if self.settings.displayed_value.value == 2:
-                cells.append(hte.Cell(make_gained_stats_text(gained_stats, gained_stats_compensated)))
-            elif self.settings.displayed_value.value == 0:
-                cells.append(hte.Cell(gained_stats))
-            elif self.settings.displayed_value.value == 1:
-                cells.append(hte.Cell(gained_stats_compensated))
+        for raw_total, comp_total in zip(all_gained_stats, all_gained_stats_compensated):
+            if displayed_value == 0:
+                if highlight_max and raw_total == max_gained:
+                    cells.append(hte.Cell(raw_total, bold=True, color=highlight_color))
+                else:
+                    cells.append(hte.Cell(raw_total))
+            elif displayed_value == 1:
+                if highlight_max and comp_total == max_gained:
+                    cells.append(hte.Cell(comp_total, bold=True, color=highlight_color))
+                else:
+                    cells.append(hte.Cell(comp_total))
+            else:
+                highlight_mode = 0
+                if highlight_max:
+                    if use_compensated_max and comp_total == max_gained:
+                        highlight_mode = 2
+                    elif not use_compensated_max and raw_total == max_gained:
+                        highlight_mode = 1
+                cells.append(
+                    hte.Cell(make_gained_stats_text(raw_total, comp_total, highlight_color, highlight=highlight_mode))
+                )
 
         return cells
 
@@ -149,16 +215,25 @@ class GainedStatsDistributionSettings(se.NewSettings):
             "Include skill points",
             "Include skill points in the row.",
             False,
-            se.SettingType.BOOL
+            se.SettingType.BOOL,
         ),
         "displayed_value": se.Setting(
             "Displayed value(s)",
             "Which value(s) to display.",
             0,
             se.SettingType.COMBOBOX,
-            choices=["Raw gained stats", "Overcap-compensated gained stats", "Both"]
+            choices=["Raw gained stats", "Overcap-compensated gained stats", "Both"],
         ),
     }
+
+
+_STAT_DISTRIBUTION_FIELDS = (
+    ("speed", "Spd"),
+    ("stamina", "Sta"),
+    ("power", "Pow"),
+    ("guts", "Gut"),
+    ("wiz", "Wis"),
+)
 
 
 class GainedStatsDistributionRow(hte.Row):
@@ -173,35 +248,30 @@ class GainedStatsDistributionRow(hte.Row):
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
         cells = [hte.Cell(self.short_name, title=self.description)]
+        displayed_value = self.settings.displayed_value.value
+        include_sp = self.settings.include_skillpts.value
 
         for command in game_state.values():
-            gained_stats = command['gained_stats']
-            gained_stats_compensated = compensate_overcap(game_state, command)
-
-            def display_value(gained, compensated):
-                if self.settings.displayed_value.value == 0:
-                    return gained
-                elif self.settings.displayed_value.value == 1:
-                    return compensated
-                elif self.settings.displayed_value.value == 2:
-                    return make_gained_stats_text(gained, compensated)
+            gained_stats = command["gained_stats"]
+            gained_comp = compensate_overcap(game_state, command) if displayed_value != 0 else gained_stats
 
             out_lines = []
-            if gained_stats['speed'] > 0:
-                out_lines.append(f"Spd: {display_value(gained_stats['speed'], gained_stats_compensated['speed'])}")
-            if gained_stats['stamina'] > 0:
-                out_lines.append(f"Sta: {display_value(gained_stats['stamina'], gained_stats_compensated['stamina'])}")
-            if gained_stats['power'] > 0:
-                out_lines.append(f"Pow: {display_value(gained_stats['power'], gained_stats_compensated['power'])}")
-            if gained_stats['guts'] > 0:
-                out_lines.append(f"Gut: {display_value(gained_stats['guts'], gained_stats_compensated['guts'])}")
-            if gained_stats['wiz'] > 0:
-                out_lines.append(f"Wis: {display_value(gained_stats['wiz'], gained_stats_compensated['wiz'])}")
+            for stat_key, label in _STAT_DISTRIBUTION_FIELDS:
+                raw = gained_stats[stat_key]
+                if raw <= 0:
+                    continue
+                if displayed_value == 0:
+                    shown = raw
+                elif displayed_value == 1:
+                    shown = gained_comp[stat_key]
+                else:
+                    shown = make_gained_stats_text(raw, gained_comp[stat_key])
+                out_lines.append(f"{label}: {shown}")
 
-            if self.settings.include_skillpts.value and command['gained_skillpt'] > 0:
+            if include_sp and command["gained_skillpt"] > 0:
                 out_lines.append(f"Skl: {command['gained_skillpt']}")
-            
-            cells.append(hte.Cell('<br>'.join(out_lines)))
+
+            cells.append(hte.Cell("<br>".join(out_lines)))
 
         return cells
 
@@ -218,15 +288,16 @@ class GainedEnergySettings(se.NewSettings):
             "Energy gain color",
             "The color to use for energy gained.",
             "#90EE90",
-            se.SettingType.COLOR
+            se.SettingType.COLOR,
         ),
         "loss_color": se.Setting(
             "Energy loss color",
             "The color to use for energy lost.",
             "#FFA500",
-            se.SettingType.COLOR
+            se.SettingType.COLOR,
         ),
     }
+
 
 class GainedEnergyRow(hte.Row):
     long_name = "Energy gained/lost"
@@ -239,142 +310,58 @@ class GainedEnergyRow(hte.Row):
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
         cells = [hte.Cell(self.short_name, title=self.description)]
+        enable_colors = self.settings.enable_colors.value
+        gain_color = self.settings.gain_color.value
+        loss_color = self.settings.loss_color.value
 
         for command in game_state.values():
-            gained_energy = command['gained_energy']
-            if self.settings.enable_colors.value:
-                if gained_energy > 0:
-                    cells.append(hte.Cell(gained_energy, bold=True, color=self.settings.gain_color.value))
-                elif gained_energy < 0:
-                    cells.append(hte.Cell(gained_energy, bold=True, color=self.settings.loss_color.value))
-                else:
-                    cells.append(hte.Cell(gained_energy))
+            gained_energy = command["gained_energy"]
+            if enable_colors and gained_energy > 0:
+                cells.append(hte.Cell(gained_energy, bold=True, color=gain_color))
+            elif enable_colors and gained_energy < 0:
+                cells.append(hte.Cell(gained_energy, bold=True, color=loss_color))
             else:
                 cells.append(hte.Cell(gained_energy))
-
         return cells
 
 
-class TotalBondSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most total bond.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use for highlighting the facility with the most total bond.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+TotalBondSettings = _make_highlight_max_settings("TotalBondSettings", "total bond")
 
-class TotalBondRow(hte.Row):
+
+class TotalBondRow(_HighlightMaxRow):
     long_name = "Bond gained total"
     short_name = "Total Bond"
     description = "Shows the total bond gain for each facility. Total includes all bond gains of all supports and Akikawa, until the bar is filled."
+    settings_cls = TotalBondSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = TotalBondSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_total_bond = max(facility['total_bond'] for facility in game_state.values())
-
-        for command in game_state.values():
-            total_bond = command['total_bond']
-            if self.settings.highlight_max.value and max_total_bond > 0 and total_bond == max_total_bond:
-                cells.append(hte.Cell(total_bond, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(total_bond))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return command["total_bond"]
 
 
-class UsefulBondSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most useful bond.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use for highlighting the facility with the most useful bond.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+UsefulBondSettings = _make_highlight_max_settings("UsefulBondSettings", "useful bond")
 
 
-
-class UsefulBondRow(hte.Row):
+class UsefulBondRow(_HighlightMaxRow):
     long_name = "Useful bond gained total"
     short_name = "Useful Bond"
     description = "Shows the useful bond gain for each facility. Useful includes supports until orange bar, excluding friend/group cards and NPCs.<br>During Project L'Arc, Mei counts as useful until green bar. During UAF, Ryoka counts as useful until green bar."
+    settings_cls = UsefulBondSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = UsefulBondSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_useful_bond = max(facility['useful_bond'] for facility in game_state.values())
-
-        for command in game_state.values():
-            useful_bond = command['useful_bond']
-            if self.settings.highlight_max.value and max_useful_bond > 0 and useful_bond == max_useful_bond:
-                cells.append(hte.Cell(useful_bond, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(useful_bond))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return command["useful_bond"]
 
 
-class GainedSkillptSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most gained skill points.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use for highlighting the facility with the most gained skill points.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+GainedSkillptSettings = _make_highlight_max_settings("GainedSkillptSettings", "gained skill points")
 
-class GainedSkillptRow(hte.Row):
+
+class GainedSkillptRow(_HighlightMaxRow):
     long_name = "Skill points gained"
     short_name = "Skill Points"
     description = "Shows the total skill points gained per facility."
+    settings_cls = GainedSkillptSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = GainedSkillptSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_gained_skillpt = max(facility['gained_skillpt'] for facility in game_state.values())
-
-        for command in game_state.values():
-            gained_skillpt = command['gained_skillpt']
-            if self.settings.highlight_max.value and max_gained_skillpt > 0 and gained_skillpt == max_gained_skillpt:
-                cells.append(hte.Cell(gained_skillpt, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(gained_skillpt))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return command["gained_skillpt"]
 
 
 class FailPercentageSettings(se.NewSettings):
@@ -397,7 +384,7 @@ class FailPercentageSettings(se.NewSettings):
             1,
             se.SettingType.INT,
             min_value=0,
-            max_value=100
+            max_value=100,
         ),
         "alert_color": se.Setting(
             "Alert color",
@@ -411,9 +398,10 @@ class FailPercentageSettings(se.NewSettings):
             30,
             se.SettingType.INT,
             min_value=0,
-            max_value=100
+            max_value=100,
         ),
     }
+
 
 class FailPercentageRow(hte.Row):
     long_name = "Fail percentage"
@@ -426,22 +414,21 @@ class FailPercentageRow(hte.Row):
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
         cells = [hte.Cell(self.short_name, title=self.description)]
+        enable_colors = self.settings.enable_colors.value
+        alert_threshold = self.settings.alert_threshold.value
+        warning_threshold = self.settings.warning_threshold.value
 
         for command in game_state.values():
-            fail_percentage = command['failure_rate']
+            fail_percentage = command["failure_rate"]
             fail_string = f"{fail_percentage}%"
-            if not self.settings.enable_colors.value or fail_percentage == 0:
+            if not enable_colors or fail_percentage == 0:
                 cells.append(hte.Cell(fail_string))
-                continue
-
-            if fail_percentage >= self.settings.alert_threshold.value:
+            elif fail_percentage >= alert_threshold:
                 cells.append(hte.Cell(fail_string, color=self.settings.alert_color.value, bold=True))
-            elif fail_percentage >= self.settings.warning_threshold.value:
+            elif fail_percentage >= warning_threshold:
                 cells.append(hte.Cell(fail_string, color=self.settings.warning_color.value, bold=True))
             else:
                 cells.append(hte.Cell(fail_string))
-                
-
         return cells
 
 
@@ -452,11 +439,9 @@ class LevelRow(hte.Row):
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
         cells = [hte.Cell(self.short_name, title=self.description)]
-
-        for command in game_state.values():
-            cells.append(hte.Cell(command['level']))
-
+        cells.extend(hte.Cell(command["level"]) for command in game_state.values())
         return cells
+
 
 class GrandMastersFragmentsSettings(se.NewSettings):
     _settings = {
@@ -464,9 +449,10 @@ class GrandMastersFragmentsSettings(se.NewSettings):
             "Double fragment color",
             "The color to use to indicate a double fragment.",
             "#90EE90",
-            se.SettingType.COLOR
+            se.SettingType.COLOR,
         ),
     }
+
 
 class GrandMastersFragmentsRow(hte.Row):
     long_name = "Grand Masters fragments"
@@ -478,76 +464,43 @@ class GrandMastersFragmentsRow(hte.Row):
         self.settings = GrandMastersFragmentsSettings()
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if not game_state or next(iter(game_state.values()))['scenario_id'] != 5:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 5:
             return []
-        if not any(command.get('gm_fragment') for command in game_state.values()):
+        if not any(command.get("gm_fragment") for command in game_state.values()):
             return []
 
         cells = [hte.Cell(self.short_name, title=self.description)]
-
         for command in game_state.values():
-            fragment_id = command.get('gm_fragment')
+            fragment_id = command.get("gm_fragment")
             if not fragment_id:
                 cells.append(hte.Cell())
                 continue
+            is_double = bool(command.get("gm_fragment_double"))
             icon = hte.render_gm_fragment(fragment_id)
-            quantity = "<span>x2</span>" if command.get("gm_fragment_double") else ""
-            cells.append(hte.Cell(
-                f'<div class="gm-facility-fragment" style="display:flex;align-items:center;justify-content:center">{icon}{quantity}</div>',
-                bold=True, color=self.settings.double_color.value,
-            ))
-
+            quantity = "<span>x2</span>" if is_double else ""
+            cells.append(
+                hte.Cell(
+                    f'<div class="gm-facility-fragment" style="display:flex;align-items:center;justify-content:center">{icon}{quantity}</div>',
+                    bold=is_double,
+                    color=self.settings.double_color.value if is_double else None,
+                )
+            )
         return cells
-    
-    def to_tr(self, command_info):
-        cells = self.get_cells(command_info)
-        if not cells:
-            return ""
-        return f"<tr{self.get_style()}>{''.join(cell.to_td() for cell in cells)}</tr>"
 
 
-class GrandLiveTotalTokensSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most Grand Live tokens.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most Grand Live tokens.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+GrandLiveTotalTokensSettings = _make_highlight_max_settings("GrandLiveTotalTokensSettings", "Grand Live tokens")
 
-class GrandLiveTotalTokensRow(hte.Row):
+
+class GrandLiveTotalTokensRow(_HighlightMaxRow):
+    scenario_id = 3
     long_name = "Grand Live tokens total"
     short_name = "Token Gain"
     description = "[Scenario-specific] Shows the total Grand Live tokens on each facility. Hidden in other scenarios."
+    settings_cls = GrandLiveTotalTokensSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = GrandLiveTotalTokensSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 3:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_gl_tokens = max(sum(command['gl_tokens'].values()) for command in game_state.values())
-
-        for command in game_state.values():
-            gl_tokens = sum(command['gl_tokens'].values())
-            if self.settings.highlight_max.value and max_gl_tokens > 0 and gl_tokens == max_gl_tokens:
-                cells.append(hte.Cell(gl_tokens, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(gl_tokens))
-
-        return cells
-
+    def _extract_value(self, command_key, command):
+        return sum(command["gl_tokens"].values())
 
 
 class GrandLiveTokensDistributionRow(hte.Row):
@@ -557,34 +510,26 @@ class GrandLiveTokensDistributionRow(hte.Row):
     description = "[Scenario-specific] Shows the distribution of Grand Live tokens on each facility. Hidden in other scenarios."
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 3:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 3:
             return []
 
+        token_imgs = util.get_gl_token_dict()
         cells = [hte.Cell(self.short_name, title=self.description)]
-
         for command in game_state.values():
-            gl_tokens_dict = command['gl_tokens']
-            
-            cell_text = f"<div style=\"display: flex; align-items: center; justify-content: center; gap: 0.2rem;\">"
-            for token_type, value in gl_tokens_dict.items():
-                if value <= 0:
-                    continue
-                cell_text += f"<div style=\"display: flex; flex-direction: column; align-items: center; justify-content: center;\"><img src=\"{util.get_gl_token_dict()[token_type]}\" height=\"24\" width=\"24\" />"
-                cell_text += f"<div>{value}</div>"
-                cell_text += "</div>"
-
-            cell_text += "</div>"
-
-            cells.append(hte.Cell(cell_text))
-
+            parts = [
+                f'<div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">'
+                f'<img src="{token_imgs[token_type]}" height="24" width="24" /><div>{value}</div></div>'
+                for token_type, value in command["gl_tokens"].items()
+                if value > 0
+            ]
+            cells.append(
+                hte.Cell(
+                    f'<div style="display: flex; align-items: center; justify-content: center; gap: 0.2rem;">{"".join(parts)}</div>'
+                )
+            )
         return cells
-    
-    def to_tr(self, command_info):
-        if list(command_info.values())[0]['scenario_id'] != 3:
-            return ""
 
-        return super().to_tr(command_info)
-    
 
 class RainbowCountRow(hte.Row):
     long_name = "Rainbow count"
@@ -593,432 +538,191 @@ class RainbowCountRow(hte.Row):
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
         cells = [hte.Cell(self.short_name, title=self.description)]
-
-        for command in game_state.values():
-            cells.append(hte.Cell(command['rainbow_count']))
-
+        cells.extend(hte.Cell(command["rainbow_count"]) for command in game_state.values())
         return cells
 
 
-class PartnerCountSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most training partners.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most training partners.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+PartnerCountSettings = _make_highlight_max_settings("PartnerCountSettings", "training partners")
 
 
-class PartnerCountRow(hte.Row):
+class PartnerCountRow(_HighlightMaxRow):
     long_name = "Training partner count"
     short_name = "Partners"
     description = "Shows the total number of training partners on each facility. This includes partners that don't give extra stats when training together."
+    settings_cls = PartnerCountSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = PartnerCountSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        highest_partner_count = max(command['partner_count'] for command in game_state.values())
-
-        for command in game_state.values():
-            if self.settings.highlight_max.value and highest_partner_count > 0 and command['partner_count'] == highest_partner_count:
-                cells.append(hte.Cell(command['partner_count'], bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(command['partner_count']))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return command["partner_count"]
 
 
-class UsefulPartnerCountSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most useful training partners.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most useful training partners.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+UsefulPartnerCountSettings = _make_highlight_max_settings("UsefulPartnerCountSettings", "useful training partners")
 
 
-class UsefulPartnerCountRow(hte.Row):
+class UsefulPartnerCountRow(_HighlightMaxRow):
     long_name = "Useful training partner count"
     short_name = "Useful<br>Partners"
     description = "Shows the number of useful training partners on each facility. Useful partners are any that give extra stats when training together."
+    settings_cls = UsefulPartnerCountSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = UsefulPartnerCountSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        highest_useful_partner_count = max(command['useful_partner_count'] for command in game_state.values())
-
-        for command in game_state.values():
-            if self.settings.highlight_max.value and highest_useful_partner_count > 0 and command['useful_partner_count'] == highest_useful_partner_count:
-                cells.append(hte.Cell(command['useful_partner_count'], bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(command['useful_partner_count']))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return command["useful_partner_count"]
 
 
-class HintCountSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most skill hints available.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most skill hints available.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+HintCountSettings = _make_highlight_max_settings("HintCountSettings", "skill hints available")
 
 
-class HintCountRow(hte.Row):
+class HintCountRow(_HighlightMaxRow):
     long_name = "Skill hint count"
     short_name = "Skill Hints"
     description = "Shows the total number of skill hints available at each facility."
+    settings_cls = HintCountSettings
+
+    def _extract_value(self, command_key, command):
+        return command["num_hints"]
+
+
+_UNITY_BURST_EXTRA_SETTINGS = {
+    "highlight_burst_color": se.Setting(
+        "Highlight burst color",
+        "The color to use to highlight facilities with a Spirit Burst Unity Training partner(s).",
+        "#1777E0",
+        se.SettingType.COLOR,
+    ),
+    "highlight_max_burst_color": se.Setting(
+        "Highlight max burst color",
+        "The color to use to highlight the facility with the most Spirit Burst Unity Training partner(s).",
+        "#0070FF",
+        se.SettingType.COLOR,
+    ),
+    "highlight_extreme_burst_color": se.Setting(
+        "Highlight extreme burst color",
+        "The color to use to highlight facilities with an Extreme Spirit Burst Unity Training partner(s).",
+        "#A020F0",
+        se.SettingType.COLOR,
+    ),
+}
+
+UnityTrainingCountSettings = _make_highlight_max_settings(
+    "UnityTrainingCountSettings",
+    "Unity Training partners",
+    extra_settings=_UNITY_BURST_EXTRA_SETTINGS,
+)
+UsefulUnityTrainingCountSettings = _make_highlight_max_settings(
+    "UsefulUnityTrainingCountSettings",
+    "useful Unity Training partners",
+    extra_settings=_UNITY_BURST_EXTRA_SETTINGS,
+)
+UnityScoreSettings = _make_highlight_max_settings("UnityScoreSettings", "Unity Score")
+
+
+class _UnityPartnerCountRow(hte.Row):
+    count_key = None
+    settings_cls = None
 
     def __init__(self):
         super().__init__()
-        self.settings = HintCountSettings()
+        self.settings = self.settings_cls()
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        cells = [hte.Cell(self.short_name, title=self.description)]
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 2:
+            return []
 
-        highest_hint_count = max(command['num_hints'] for command in game_state.values())
+        cells = [hte.Cell(self.short_name, title=self.description)]
+        highest_unity = max(command[self.count_key] for command in game_state.values())
+        highest_burst = max(command["spirit_burst_partner_count"] for command in game_state.values())
+        highlight_max = self.settings.highlight_max.value
 
         for command in game_state.values():
-            if self.settings.highlight_max.value and highest_hint_count > 0 and command['num_hints'] == highest_hint_count:
-                cells.append(hte.Cell(command['num_hints'], bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(command['num_hints']))
+            bold = False
+            color = None
+            count = command[self.count_key]
+            burst_count = command["spirit_burst_partner_count"]
+
+            if highlight_max and highest_unity > 0 and count == highest_unity:
+                bold, color = True, self.settings.highlight_max_color.value
+            if burst_count > 0:
+                bold, color = True, self.settings.highlight_burst_color.value
+            if highlight_max and highest_burst > 0 and burst_count == highest_burst:
+                bold, color = True, self.settings.highlight_max_burst_color.value
+            if command.get("extreme_spirit_burst_partner_count", 0) > 0:
+                bold, color = True, self.settings.highlight_extreme_burst_color.value
+            cells.append(hte.Cell(count, bold=bold, color=color))
 
         return cells
 
 
-class UnityTrainingCountSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most Unity Training partners.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most Unity Training partners.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-        "highlight_burst_color": se.Setting(
-            "Highlight burst color",
-            "The color to use to highlight facilities with a Spirit Burst Unity Training partner(s).",
-            "#1777E0",
-            se.SettingType.COLOR
-        ),
-        "highlight_max_burst_color": se.Setting(
-            "Highlight max burst color",
-            "The color to use to highlight the facility with the most Spirit Burst Unity Training partner(s).",
-            "#0070FF",
-            se.SettingType.COLOR
-        ),
-        "highlight_extreme_burst_color": se.Setting(
-            "Highlight extreme burst color",
-            "The color to use to highlight facilities with an Extreme Spirit Burst Unity Training partner(s).",
-            "#A020F0",
-            se.SettingType.COLOR
-        ),
-    }
-
-class UsefulUnityTrainingCountSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most useful Unity Training partners.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most useful Unity Training partners.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-        "highlight_burst_color": se.Setting(
-            "Highlight burst color",
-            "The color to use to highlight facilities with a Spirit Burst Unity Training partner(s).",
-            "#1777E0",
-            se.SettingType.COLOR
-        ),
-        "highlight_max_burst_color": se.Setting(
-            "Highlight max burst color",
-            "The color to use to highlight the facility with the most Spirit Burst Unity Training partner(s).",
-            "#0070FF",
-            se.SettingType.COLOR
-        ),
-        "highlight_extreme_burst_color": se.Setting(
-            "Highlight extreme burst color",
-            "The color to use to highlight facilities with an Extreme Spirit Burst Unity Training partner(s).",
-            "#A020F0",
-            se.SettingType.COLOR
-        ),
-    }
-
-class UnityScoreSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most Unity Score.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most Unity Score.",
-            "#90EE90",
-            se.SettingType.COLOR
-        )
-    }
-
-class UnityTrainingCountRow(hte.Row):
+class UnityTrainingCountRow(_UnityPartnerCountRow):
     long_name = "Unity Training partner count"
     short_name = "Unity"
     description = "[Scenario-specific] Shows the number of Unity Training partners on each facility."
-
-    def __init__(self):
-        super().__init__()
-        self.settings = UnityTrainingCountSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 2:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
+    count_key = "unity_partner_count"
+    settings_cls = UnityTrainingCountSettings
 
 
-        highest_unity_partner_count = max(command['unity_partner_count'] for command in game_state.values())
-        highest_spirit_burst_partner_count = max(command['spirit_burst_partner_count'] for command in game_state.values())
-
-        for command in game_state.values():
-            bold = False
-            color = None
-            # Max highlight overrides default
-            if self.settings.highlight_max.value and highest_unity_partner_count > 0 and command['unity_partner_count'] == highest_unity_partner_count:
-                bold = True
-                color = self.settings.highlight_max_color.value
-            # spirit burst overrides highlight
-            if command['spirit_burst_partner_count'] > 0:
-                bold = True
-                color = self.settings.highlight_burst_color.value
-            # max spirit burst overrides spirit burst
-            if self.settings.highlight_max.value and highest_spirit_burst_partner_count > 0 and command['spirit_burst_partner_count'] == highest_spirit_burst_partner_count:
-                bold = True
-                color = self.settings.highlight_max_burst_color.value
-            # extreme spirit burst overrides all other highlights
-            if command.get('extreme_spirit_burst_partner_count', 0) > 0:
-                bold = True
-                color = self.settings.highlight_extreme_burst_color.value
-            cells.append(hte.Cell(command['unity_partner_count'], bold=bold, color=color))
-
-        return cells
-
-class UsefulUnityTrainingCountRow(hte.Row):
+class UsefulUnityTrainingCountRow(_UnityPartnerCountRow):
     long_name = "Useful Unity Training partner count"
     short_name = "Useful Unity"
     description = "[Scenario-specific] Shows the number of useful Unity Training partners on each facility. Useful Unity Training partners are any that haven't already had a Spirit Burst."
-
-    def __init__(self):
-        super().__init__()
-        self.settings = UsefulUnityTrainingCountSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 2:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
+    count_key = "useful_unity_partner_count"
+    settings_cls = UsefulUnityTrainingCountSettings
 
 
-        highest_unity_partner_count = max(command['useful_unity_partner_count'] for command in game_state.values())
-        highest_spirit_burst_partner_count = max(command['spirit_burst_partner_count'] for command in game_state.values())
-
-        for command in game_state.values():
-            bold = False
-            color = None
-            # Max highlight overrides default
-            if self.settings.highlight_max.value and highest_unity_partner_count > 0 and command['useful_unity_partner_count'] == highest_unity_partner_count:
-                bold = True
-                color = self.settings.highlight_max_color.value
-            # spirit burst overrides highlight
-            if command['spirit_burst_partner_count'] > 0:
-                bold = True
-                color = self.settings.highlight_burst_color.value
-            # max spirit burst overrides spirit burst
-            if self.settings.highlight_max.value and highest_spirit_burst_partner_count > 0 and command['spirit_burst_partner_count'] == highest_spirit_burst_partner_count:
-                bold = True
-                color = self.settings.highlight_max_burst_color.value
-            # extreme spirit burst overrides all other highlights
-            if command.get('extreme_spirit_burst_partner_count', 0) > 0:
-                bold = True
-                color = self.settings.highlight_extreme_burst_color.value
-            cells.append(hte.Cell(command['useful_unity_partner_count'], bold=bold, color=color))
-
-        return cells
-
-class UnityScoreRow(hte.Row):
+class UnityScoreRow(_HighlightMaxRow):
+    scenario_id = 2
     long_name = "Unity Score"
     short_name = "Unity Score"
     description = "[Scenario-specific] Shows calculated Unity training score on each facility."
+    settings_cls = UnityScoreSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = UnityScoreSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 2:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        def calc_unity_score(command, training) -> float:
-            current_turn = command['turn']
-            wiz_count = 1 if training == "wiz" else 0
-            score = 0.0
-
-            if current_turn < 36:
-                score = 2.0 * command['useful_unity_partner_count'] + command['useful_bond'] / 7.0 + command['riko_count'] + command['unity_near_explode_partner_count'] + wiz_count + command['rainbow_count'] + 8.0 * command['spirit_burst_partner_count']
-            elif current_turn < 48:
-                score = 2.0 * command['useful_unity_partner_count'] + 2.0 * command['useful_bond'] / 7.0 + command['riko_count'] + command['unity_near_explode_partner_count'] + wiz_count + command['rainbow_count'] + 8.0 * command['spirit_burst_partner_count']
-            elif current_turn < 60:
-                score = 2.0 * command['useful_unity_partner_count'] + 2.0 * command['useful_bond'] / 7.0 + command['riko_count'] + command['unity_near_explode_partner_count'] + 2.0 * command['rainbow_count'] + 2.0 * command['spirit_burst_partner_count']
-            else:
-                score = 2.0 * command['useful_unity_partner_count'] + 2.0 * command['useful_bond'] / 7.0 + command['riko_count'] + command['unity_near_explode_partner_count'] + 2.0 * command['rainbow_count'] + command['spirit_burst_partner_count']
-            return round(score, 2)
-
-        highest_unity_score_count = max(calc_unity_score(command, key) for key, command in game_state.items())
-
-        for key, command in game_state.items():
-            bold = False
-            color = None
-            local_score = calc_unity_score(command, key)
-            # Max highlight overrides default
-            if self.settings.highlight_max.value and highest_unity_score_count > 0 and local_score == highest_unity_score_count:
-                bold = True
-                color = self.settings.highlight_max_color.value
-
-            cells.append(hte.Cell(local_score, bold=bold, color=color))
-
-        return cells
-
-class LArcStarGaugeGainSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most star gauge gain.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most star gauge gain.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+    def _extract_value(self, command_key, command):
+        current_turn = command["turn"]
+        wiz_count = 1 if command_key == "wiz" else 0
+        base = (
+            2.0 * command["useful_unity_partner_count"]
+            + command["riko_count"]
+            + command["unity_near_explode_partner_count"]
+        )
+        if current_turn < 36:
+            score = base + command["useful_bond"] / 7.0 + wiz_count + command["rainbow_count"] + 8.0 * command["spirit_burst_partner_count"]
+        elif current_turn < 48:
+            score = base + 2.0 * command["useful_bond"] / 7.0 + wiz_count + command["rainbow_count"] + 8.0 * command["spirit_burst_partner_count"]
+        elif current_turn < 60:
+            score = base + 2.0 * command["useful_bond"] / 7.0 + 2.0 * command["rainbow_count"] + 2.0 * command["spirit_burst_partner_count"]
+        else:
+            score = base + 2.0 * command["useful_bond"] / 7.0 + 2.0 * command["rainbow_count"] + command["spirit_burst_partner_count"]
+        return round(score, 2)
 
 
-class LArcStarGaugeGainRow(hte.Row):
+LArcStarGaugeGainSettings = _make_highlight_max_settings("LArcStarGaugeGainSettings", "star gauge gain")
+
+
+class LArcStarGaugeGainRow(_HighlightMaxRow):
+    scenario_id = 6
     long_name = "L'Arc star gauge gain"
     short_name = "Star Gauge"
     description = "[Scenario-specific] Shows the total L'Arc star gauge gain per facility. Hidden in other scenarios."
+    settings_cls = LArcStarGaugeGainSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = LArcStarGaugeGainSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 6:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_star_gauge_gain = max(facility['arc_gauge_gain'] for facility in game_state.values())
-
-        for command in game_state.values():
-            star_gauge_gain = command['arc_gauge_gain']
-            if self.settings.highlight_max.value and max_star_gauge_gain > 0 and star_gauge_gain == max_star_gauge_gain:
-                cells.append(hte.Cell(star_gauge_gain, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(star_gauge_gain))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return command["arc_gauge_gain"]
 
 
-class LArcAptitudePointsSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most aptitude points gained.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most aptitude points gained.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+LArcAptitudePointsSettings = _make_highlight_max_settings("LArcAptitudePointsSettings", "aptitude points gained")
 
 
-class LArcAptitudePointsRow(hte.Row):
+class LArcAptitudePointsRow(_HighlightMaxRow):
+    scenario_id = 6
     long_name = "L'Arc aptitude points gained"
     short_name = "Aptitude<br>Points"
     description = "[Scenario-specific] Shows the total L'Arc aptitude points gained per facility. Hidden in other scenarios."
+    settings_cls = LArcAptitudePointsSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = LArcAptitudePointsSettings()
+    def _extract_value(self, command_key, command):
+        return command["arc_aptitude_gain"]
 
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 6:
-            return []
 
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_aptitude_gain = max(facility['arc_aptitude_gain'] for facility in game_state.values())
-
-        for command in game_state.values():
-            aptitude_gain = command['arc_aptitude_gain']
-            if self.settings.highlight_max.value and max_aptitude_gain > 0 and aptitude_gain == max_aptitude_gain:
-                cells.append(hte.Cell(aptitude_gain, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(aptitude_gain))
-
-        return cells
+UAFSportPointGainSettings = _make_highlight_max_settings("UAFSportPointGainSettings", "sport points gained")
 
 
 class UAFSportPointGainRow(hte.Row):
@@ -1031,100 +735,30 @@ class UAFSportPointGainRow(hte.Row):
         self.settings = UAFSportPointGainSettings()
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 7:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 7:
+            return []
+
+        uaf_sport_gain = first.get("uaf_sport_gain") or {}
+        if not uaf_sport_gain:
             return []
 
         cells = [hte.Cell(self.short_name, title=self.description)]
-        
         uaf_sport_gains = {}
-        for command in game_state.values():
-            for command_id, gain in command['uaf_sport_gain'].items():
-                group = (command_id // 100) % 10
-                uaf_sport_gains[group] = uaf_sport_gains.get(group, 0) + gain
-        
-        # Find the sport group with the highest total gain
-        max_gain = max(uaf_sport_gains.values())
-
-        # Identify all groups with the maximum total gain
-        max_gain_groups = [group for group, gain in uaf_sport_gains.items() if gain == max_gain]
-
-        # Highlight sports in groups with the maximum total gain
-        uaf_sport_gain = command['uaf_sport_gain']
         for command_id, gain in uaf_sport_gain.items():
             group = (command_id // 100) % 10
+            uaf_sport_gains[group] = uaf_sport_gains.get(group, 0) + gain
+
+        max_gain = max(uaf_sport_gains.values())
+        max_gain_groups = {group for group, gain in uaf_sport_gains.items() if gain == max_gain}
+
+        for command_id, gain in uaf_sport_gain.items():
+            group = (command_id // 100) % 10
+            bg = constants.UAF_COLOR_DICT[str(command_id)[1]]
             if self.settings.highlight_max.value and group in max_gain_groups and uaf_sport_gains[group] > 0:
-                cells.append(hte.Cell(gain, bold=True, color=self.settings.highlight_max_color.value, background=constants.UAF_COLOR_DICT[str(command_id)[1]]))
+                cells.append(hte.Cell(gain, bold=True, color=self.settings.highlight_max_color.value, background=bg))
             else:
-                cells.append(hte.Cell(gain, background=constants.UAF_COLOR_DICT[str(command_id)[1]]))
-
-        return cells
-
-class UAFSportPointGainSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most aptitude points gained.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most aptitude points gained.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
-
-
-class EnergyRatio(hte.Row):
-    long_name = "Energy to Stat Ratio"
-    short_name = "Energy Ratio"
-    description = "Displays the ratio of Energy Spend compared to a specific stat."
-
-    def __init__(self):
-        super().__init__()
-        self.settings = EnergyRatioSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-        
-        max_gain = 0
-        ratio_list = []
-        for command in game_state.values():
-            energy = command['gained_energy']
-            chosen_commands = command['gained_stats']
-        
-            if self.settings.comparison_choice.value == 0:
-                chosen_commands = sum(command['gained_stats'].values())
-            elif self.settings.comparison_choice.value == 1:
-                chosen_commands = command['useful_bond']
-            elif self.settings.comparison_choice.value == 2:
-                chosen_commands = command['total_bond']
-            elif self.settings.comparison_choice.value == 3:
-                chosen_commands = command['gained_skillpt']
-            
-            if energy >= 0:
-                ratio_list.append(-1)
-                continue
-            
-            current_ratio = round(chosen_commands / abs(energy), 2)
-            ratio_list.append(current_ratio)
-            
-            if current_ratio > max_gain:
-                max_gain = current_ratio
-                
-        for ratio in ratio_list: 
-            display_text = ""
-            
-            if ratio != -1:
-                display_text = ratio
-            
-            if ratio == max_gain:
-                cells.append(hte.Cell(display_text, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(display_text))
-                
+                cells.append(hte.Cell(gain, background=bg))
         return cells
 
 
@@ -1141,122 +775,97 @@ class EnergyRatioSettings(se.NewSettings):
             "Highlight max",
             "Highlights the facility with the highest Ratio.",
             True,
-            se.SettingType.BOOL
+            se.SettingType.BOOL,
         ),
         "highlight_max_color": se.Setting(
             "Highlight max color",
             "The color to use to highlight the facility with the highest Ratio.",
             "#90EE90",
-            se.SettingType.COLOR
+            se.SettingType.COLOR,
         ),
     }
 
 
-class GFFVegetablesSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the most vegetables planted.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the most vegetables planted.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+class EnergyRatio(hte.Row):
+    long_name = "Energy to Stat Ratio"
+    short_name = "Energy Ratio"
+    description = "Displays the ratio of Energy Spend compared to a specific stat."
 
-class DYISettings(se.NewSettings):
+    def __init__(self):
+        super().__init__()
+        self.settings = EnergyRatioSettings()
 
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the greatest point gain.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the greatest point gain.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+    def _generate_cells(self, game_state) -> list[hte.Cell]:
+        cells = [hte.Cell(self.short_name, title=self.description)]
+        choice = self.settings.comparison_choice.value
 
-class OnsenSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the greatest point gain.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the greatest point gain.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
+        max_gain = 0.0
+        ratio_list = []
+        for command in game_state.values():
+            energy = command["gained_energy"]
+            if energy >= 0:
+                ratio_list.append(None)
+                continue
+
+            if choice == 0:
+                chosen = sum(command["gained_stats"].values())
+            elif choice == 1:
+                chosen = command["useful_bond"]
+            elif choice == 2:
+                chosen = command["total_bond"]
+            elif choice == 3:
+                chosen = command["gained_skillpt"]
+            else:
+                chosen = sum(command["gained_stats"].values())
+
+            current_ratio = round(chosen / abs(energy), 2)
+            ratio_list.append(current_ratio)
+            if current_ratio > max_gain:
+                max_gain = current_ratio
+
+        highlight_max = self.settings.highlight_max.value and max_gain > 0
+        highlight_color = self.settings.highlight_max_color.value
+        for ratio in ratio_list:
+            display_text = "" if ratio is None else ratio
+            if highlight_max and ratio == max_gain:
+                cells.append(hte.Cell(display_text, bold=True, color=highlight_color))
+            else:
+                cells.append(hte.Cell(display_text))
+        return cells
 
 
-class DreamPointsSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the greatest DP gain.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the greatest DP gain.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
+GFFVegetablesSettings = _make_highlight_max_settings("GFFVegetablesSettings", "vegetables planted")
+DYISettings = _make_highlight_max_settings("DYISettings", "point gain", verb="with the greatest")
+OnsenSettings = _make_highlight_max_settings("OnsenSettings", "point gain", verb="with the greatest")
+DreamPointsSettings = _make_highlight_max_settings(
+    "DreamPointsSettings",
+    "DP gain",
+    verb="with the greatest",
+    extra_settings={
         "hide_row_if_no_gain": se.Setting(
             "Hide row if no DP gain",
             "Hide this row if no DP can be gained from any training facilities.",
             False,
-            se.SettingType.BOOL
+            se.SettingType.BOOL,
         ),
-    }
+    },
+)
+RMUTotalResearchLevelSettings = _make_highlight_max_settings(
+    "RMUTotalResearchLevelSettings",
+    "research level gain",
+    verb="with the highest",
+)
 
 
-class GFFVegetablesRow(hte.Row):
+class GFFVegetablesRow(_HighlightMaxRow):
+    scenario_id = 8
     long_name = "GFF Vegetable Gain"
     short_name = "Veggies"
     description = "[Scenario-specific] Displays the number of vegetables planted for each training facility."
+    settings_cls = GFFVegetablesSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = GFFVegetablesSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 8:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        harvest_sums = {}
-
-        for command_key, command_data in game_state.items():
-            harvest_sum = 0
-            if 'material_harvest_info_array' in command_data:
-                harvest_sum = sum([data['harvest_num'] for data in command_data['material_harvest_info_array']])
-            harvest_sums[command_key] = harvest_sum
-        
-        max_harvest = max(harvest_sums.values())
-
-        for command_key, harvest in harvest_sums.items():
-            if self.settings.highlight_max.value and harvest == max_harvest and max_harvest > 0:
-                cells.append(hte.Cell(harvest, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(harvest))
-        
-        return cells
+    def _extract_value(self, command_key, command):
+        return sum(item["harvest_num"] for item in command.get("material_harvest_info_array", ()))
 
 
 class GFFVegetablesDistributionRow(hte.Row):
@@ -1266,71 +875,33 @@ class GFFVegetablesDistributionRow(hte.Row):
     description = "[Scenario-specific] Displays the distribution of vegetables planted for each training facility."
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 8:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 8:
             return []
 
+        veg_imgs = util.get_gff_veg_image_dict()
         cells = [hte.Cell(self.short_name, title=self.description)]
-
-
         for command in game_state.values():
-            harvest_info = command.get('material_harvest_info_array', [])
-
-            text = ""
-
-            for veg_data in harvest_info:
-                img = veg_data['img']
-                count = veg_data['harvest_num']
-                if count <= 0:
-                    continue
-                text += f"""<div style="display: flex; align-items: center; justify-content: center; gap: 0.2rem;"><img src="{util.get_gff_veg_image_dict()[img]}" height="16" width="16" style="height:16px;width:auto;" />{count}</div>"""
-
-            cells.append(hte.Cell(text))
-        
+            parts = [
+                f'<div style="display: flex; align-items: center; justify-content: center; gap: 0.2rem;">'
+                f'<img src="{veg_imgs[veg_data["img"]]}" height="16" width="16" style="height:16px;width:auto;" />'
+                f'{veg_data["harvest_num"]}</div>'
+                for veg_data in command.get("material_harvest_info_array", ())
+                if veg_data["harvest_num"] > 0
+            ]
+            cells.append(hte.Cell("".join(parts)))
         return cells
 
 
-class RMUTotalResearchLevelSettings(se.NewSettings):
-    _settings = {
-        "highlight_max": se.Setting(
-            "Highlight max",
-            "Highlights the facility with the highest research level gain.",
-            True,
-            se.SettingType.BOOL
-        ),
-        "highlight_max_color": se.Setting(
-            "Highlight max color",
-            "The color to use to highlight the facility with the highest research level gain.",
-            "#90EE90",
-            se.SettingType.COLOR
-        ),
-    }
-
-
-class RMUTotalResearchLevelRow(hte.Row):
+class RMUTotalResearchLevelRow(_HighlightMaxRow):
+    scenario_id = 9
     long_name = "Run! Mecha Umamusume research level total"
     short_name = "Research Gain"
     description = "[Scenario-specific] Shows the total research level gained on each facility. Hidden in other scenarios."
+    settings_cls = RMUTotalResearchLevelSettings
 
-    def __init__(self):
-        super().__init__()
-        self.settings = RMUTotalResearchLevelSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 9:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        max_research_lvl = max(sum([data['value'] for data in command['point_up_info_array']]) for command in game_state.values())
-
-        for command in game_state.values():
-            research_lvl = sum([data['value'] for data in command['point_up_info_array']])
-            if self.settings.highlight_max.value and max_research_lvl > 0 and research_lvl == max_research_lvl:
-                cells.append(hte.Cell(research_lvl, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(research_lvl))
-
-        return cells
+    def _extract_value(self, command_key, command):
+        return sum(data["value"] for data in command["point_up_info_array"])
 
 
 class RMUResearchDistributionRow(hte.Row):
@@ -1340,120 +911,52 @@ class RMUResearchDistributionRow(hte.Row):
     description = "[Scenario-specific] Shows the distribution of research level gained on each facility. Hidden in other scenarios."
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 9:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 9:
             return []
 
+        rmu_imgs = util.get_rmu_image_dict()
         cells = [hte.Cell(self.short_name, title=self.description)]
-
         for command in game_state.values():
-            research_list = command['point_up_info_array']
-            research_list = sorted(research_list, key=lambda x: constants.RMU_KEY_TO_ORDER[x['status_type']])
-            
-            cell_text = f"<div style=\"display: flex; align-items: center; justify-content: center; gap: 0.2rem;\">"
-            for data_dict in research_list:
-                value = data_dict['value']
-                id = data_dict['status_type']
-                if value <= 0:
-                    continue
-                cell_text += f"<div style=\"display: flex; flex-direction: column; align-items: center; justify-content: center;\"><img src=\"{util.get_rmu_image_dict()[str(id)]}\" height=\"29\" width=\"24\" style=\"margin-bottom: -2px\" />"
-                cell_text += f"<div>{value}</div>"
-                cell_text += "</div>"
-
-            cell_text += "</div>"
-
-            cells.append(hte.Cell(cell_text))
-
+            research_list = sorted(
+                command["point_up_info_array"],
+                key=lambda x: constants.RMU_KEY_TO_ORDER[x["status_type"]],
+            )
+            parts = [
+                f'<div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">'
+                f'<img src="{rmu_imgs[str(item["status_type"])]}" height="29" width="24" style="margin-bottom: -2px" />'
+                f'<div>{item["value"]}</div></div>'
+                for item in research_list
+                if item["value"] > 0
+            ]
+            cells.append(
+                hte.Cell(
+                    f'<div style="display: flex; align-items: center; justify-content: center; gap: 0.2rem;">{"".join(parts)}</div>'
+                )
+            )
         return cells
-    
-    def to_tr(self, command_info):
-        if list(command_info.values())[0]['scenario_id'] != 9:
-            return ""
 
-        return super().to_tr(command_info)
 
-class DYIPointsDistributionRow(hte.Row):
+class DYIPointsDistributionRow(_HighlightMaxRow):
+    scenario_id = 11
     long_name = "Design Your Island points distribution"
     short_name = "Points <br>Distribution"
     description = "[Scenario-specific] Shows the distribution of points gained on each facility. Hidden in other scenarios."
+    settings_cls = DYISettings
+
+    def _extract_value(self, command_key, command):
+        return command.get("pioneer_point_gain_info_array", 0)
 
 
-    def __init__(self):
-        super().__init__()
-        self.settings = DYISettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 11:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        point_sums = {}
-
-        for command_key, command_data in game_state.items():
-            point_sum = 0
-            #logger.info( f"Command key: {command_key}")
-            #logger.info( f"Command data: {command_data}")
-            if 'pioneer_point_gain_info_array' in command_data:
-                #logger.info( f"Command data: {command_data['pioneer_point_gain_info_array']}")
-                point_sum = command_data['pioneer_point_gain_info_array']
-            point_sums[command_key] = point_sum
-
-        max_points = max(point_sums.values())
-
-        for command_key, points in point_sums.items():
-            if self.settings.highlight_max.value and points == max_points and max_points > 0:
-                cells.append(hte.Cell(points, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(points))
-
-        return cells
-
-    def to_tr(self, command_info):
-        if list(command_info.values())[0]['scenario_id'] != 11:
-            return ""
-
-        return super().to_tr(command_info)
-
-
-class OnsenPointsDistributionRow(hte.Row):
+class OnsenPointsDistributionRow(_HighlightMaxRow):
+    scenario_id = 12
     long_name = "Yukoma Hot Springs points distribution"
     short_name = "Points <br>Distribution"
     description = "[Scenario-specific] Shows the distribution of points gained on each facility. Hidden in other scenarios."
+    settings_cls = OnsenSettings
 
-
-    def __init__(self):
-        super().__init__()
-        self.settings = OnsenSettings()
-
-    def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 12:
-            return []
-
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        point_sums = {}
-
-        for command_key, command_data in game_state.items():
-            point_sum = 0
-            if 'onsen_points_gain' in command_data :
-                point_sum = command_data['onsen_points_gain']
-            point_sums[command_key] = point_sum
-
-        max_points = max(point_sums.values())
-
-        for command_key, points in point_sums.items():
-            if self.settings.highlight_max.value and points == max_points and max_points > 0:
-                cells.append(hte.Cell(points, bold=True, color=self.settings.highlight_max_color.value))
-            else:
-                cells.append(hte.Cell(points))
-
-        return cells
-
-    def to_tr(self, command_info):
-        if list(command_info.values())[0]['scenario_id'] != 12:
-            return ""
-
-        return super().to_tr(command_info)
+    def _extract_value(self, command_key, command):
+        return command.get("onsen_points_gain", 0)
 
 
 class DreamPointsRow(hte.Row):
@@ -1461,52 +964,48 @@ class DreamPointsRow(hte.Row):
     short_name = "DP Gain"
     description = "[Scenario-specific] Displays the number of Dream Points gained for each training facility."
 
-
     def __init__(self):
         super().__init__()
         self.settings = DreamPointsSettings()
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 13:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 13 or first["turn"] > 60:
             return []
 
-        cells = [hte.Cell(self.short_name, title=self.description)]
-
-        has_ssr_casino_drive = list(game_state.values())[0]['has_ssr_casino_drive']
-        dp_sums = {}
-        for command_key, command_data in game_state.items():
-            point_sum = 0
-            for member in command_data['team_member_info_array']:
-                point_sum += (2 if has_ssr_casino_drive else 1) if member['gain_exp'] == 0 else 0
-            dp_sums[command_key] = point_sum
-        max_points = max(dp_sums.values())
-        if list(game_state.values())[0]['turn'] > 60:
-            return [] # Can't gain DP after the last Reflection/Strategy Meeting
+        dp_per_member = 2 if first["has_ssr_casino_drive"] else 1
+        dp_sums = [
+            sum(dp_per_member for member in command["team_member_info_array"] if member["gain_exp"] == 0)
+            for command in game_state.values()
+        ]
+        max_points = max(dp_sums)
         if max_points == 0 and self.settings.hide_row_if_no_gain.value:
-            return [] # Don't show row if no DP gain
+            return []
 
-        for command_key, command_data in game_state.items():
-            cell_text = f"{dp_sums[command_key]}"
-            if dp_sums[command_key] != 0 and dp_sums[command_key] == max_points and self.settings.highlight_max.value:
-                cells.append(hte.Cell(cell_text, bold=True, color=self.settings.highlight_max_color.value))
+        highlight_max = self.settings.highlight_max.value and max_points > 0
+        highlight_color = self.settings.highlight_max_color.value
+        cells = [hte.Cell(self.short_name, title=self.description)]
+        for points in dp_sums:
+            if highlight_max and points == max_points:
+                cells.append(hte.Cell(f"{points}", bold=True, color=highlight_color))
             else:
-                cells.append(hte.Cell(cell_text))
-
+                cells.append(hte.Cell(f"{points}"))
         return cells
 
 
 def generate_div(member):
-    cell_text = "<div style=\"display: flex; flex-direction: column; align-items: center; justify-content: center;\">"
-    chara_id = member['chara_id']
-    gain_xp = member['gain_exp']
+    chara_id = member["chara_id"]
+    gain_xp = member["gain_exp"]
     chara_img = util.get_helper_artwork_url(f"portraits/{chara_id}.webp")
-    gain_img = util.get_dreams_image_dict()[str(gain_xp)]  # TODO use the other PNG if the level is maxed
-    cell_text += '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center">'
-    if chara_img:
-        cell_text += f'<img src="{chara_img}" height="36" width="36" style="margin-bottom:-2px">'
-    cell_text += f"""<img src=\"{gain_img}\"height=\"19\" width=\"19\" style=\"position: relative; top: -12px; right: -12px; margin-bottom: -10px\" /></div>"""
-    cell_text += "</div>"
-    return cell_text
+    gain_img = util.get_dreams_image_dict()[str(gain_xp)]
+    chara_tag = f'<img src="{chara_img}" height="36" width="36" style="margin-bottom:-2px">' if chara_img else ""
+    return (
+        '<div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">'
+        '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center">'
+        f"{chara_tag}"
+        f'<img src="{gain_img}" height="19" width="19" style="position: relative; top: -12px; right: -12px; margin-bottom: -10px" />'
+        "</div></div>"
+    )
 
 
 class DreamsPartnersRow(hte.Row):
@@ -1516,70 +1015,69 @@ class DreamsPartnersRow(hte.Row):
     description = "[Scenario-specific] Shows the Dream Gauge gain for each team member. Hidden in other scenarios."
 
     def _generate_cells(self, game_state) -> list[hte.Cell]:
-        if list(game_state.values())[0]['scenario_id'] != 13:
+        first = _first_facility(game_state)
+        if not first or first["scenario_id"] != 13:
             return []
 
         cells = [hte.Cell(self.short_name, title=self.description)]
-
-
-        for command_key, command_data in game_state.items():
-            cell_text = f"<div style=\"display: flex; align-items: center; justify-content: center; gap: 0.2rem;\">"
-            if len(command_data['team_member_info_array']) == 3:
-                divs = [generate_div(member) for member in command_data['team_member_info_array']]
-                cell_text += "<div>"
-                cell_text +=  divs[0]
-                cell_text += "<div style=\"display: flex; position: relative; top: -16px; margin-bottom:-16px; z-index:-1;\">" + divs[1] + divs[2] +  "</div>"
-                cell_text += "</div>"
+        for command in game_state.values():
+            members = command["team_member_info_array"]
+            divs = [generate_div(member) for member in members]
+            if len(divs) == 3:
+                inner = (
+                    f'<div>{divs[0]}'
+                    f'<div style="display: flex; position: relative; top: -16px; margin-bottom:-16px; z-index:-1;">'
+                    f"{divs[1]}{divs[2]}</div></div>"
+                )
             else:
-                for member in command_data['team_member_info_array']:
-                    cell_text += generate_div(member)
-
-            cell_text += "</div>"
-            cells.append(hte.Cell(cell_text))
-
-
+                inner = "".join(divs)
+            cells.append(
+                hte.Cell(
+                    f'<div style="display: flex; align-items: center; justify-content: center; gap: 0.2rem;">{inner}</div>'
+                )
+            )
         return cells
 
-    def to_tr(self, command_info):
-        if list(command_info.values())[0]['scenario_id'] != 13:
-            return ""
 
-        return super().to_tr(command_info)
+_BASE_ROW_TYPES = [
+    ("CURRENT_STATS", CurrentStatsRow),
+    ("GAINED_STATS", GainedStatsRow),
+    ("GAINED_STATS_DISTR", GainedStatsDistributionRow),
+    ("GAINED_ENERGY", GainedEnergyRow),
+    ("USEFUL_BOND", UsefulBondRow),
+    ("TOTAL_BOND", TotalBondRow),
+    ("GAINED_SKILLPT", GainedSkillptRow),
+    ("FAIL_PERCENTAGE", FailPercentageRow),
+    ("LEVEL", LevelRow),
+    ("PARTNER_COUNT", PartnerCountRow),
+    ("USEFUL_PARTNER_COUNT", UsefulPartnerCountRow),
+    ("SKILL_HINT_COUNT", HintCountRow),
+    ("RAINBOW_COUNT", RainbowCountRow),
+    ("AOHARU_USEFUL_UNITY_PARTNER_COUNT", UsefulUnityTrainingCountRow),
+    ("AOHARU_UNITY_PARTNER_COUNT", UnityTrainingCountRow),
+    ("AOHARU_UNITY_SCORE", UnityScoreRow),
+    ("GL_TOKENS", GrandLiveTokensDistributionRow),
+    ("GL_TOKENS_TOTAL", GrandLiveTotalTokensRow),
+    ("GM_FRAGMENTS", GrandMastersFragmentsRow),
+    ("LARC_STAR_GAUGE_GAIN", LArcStarGaugeGainRow),
+    ("LARC_APTITUDE_POINTS", LArcAptitudePointsRow),
+    ("UAF_SPORT_POINT_GAIN", UAFSportPointGainRow),
+    ("ENERGY_RATIO", EnergyRatio),
+    ("GFF_VEGETABLES", GFFVegetablesRow),
+    ("GFF_VEGETABLES_DIST", GFFVegetablesDistributionRow),
+    ("RMU_RESEARCH", RMUTotalResearchLevelRow),
+    ("RMU_RESEARCH_DIST", RMUResearchDistributionRow),
+    ("DYI_POINTS_DIST", DYIPointsDistributionRow),
+    ("ONSEN_POINTS_DIST", OnsenPointsDistributionRow),
+    ("DREAM_PARTNERS", DreamsPartnersRow),
+    ("DP_GAIN", DreamPointsRow),
+]
 
-
-
-class RowTypes(Enum):
-    CURRENT_STATS = CurrentStatsRow
-    GAINED_STATS = GainedStatsRow
-    GAINED_STATS_DISTR = GainedStatsDistributionRow
-    GAINED_ENERGY = GainedEnergyRow
-    USEFUL_BOND = UsefulBondRow
-    TOTAL_BOND = TotalBondRow
-    GAINED_SKILLPT = GainedSkillptRow
-    FAIL_PERCENTAGE = FailPercentageRow
-    LEVEL = LevelRow
-    PARTNER_COUNT = PartnerCountRow
-    USEFUL_PARTNER_COUNT = UsefulPartnerCountRow
-    SKILL_HINT_COUNT = HintCountRow
-    RAINBOW_COUNT = RainbowCountRow
-    AOHARU_USEFUL_UNITY_PARTNER_COUNT = UsefulUnityTrainingCountRow
-    AOHARU_UNITY_PARTNER_COUNT = UnityTrainingCountRow
-    AOHARU_UNITY_SCORE = UnityScoreRow
-    GL_TOKENS = GrandLiveTokensDistributionRow
-    GL_TOKENS_TOTAL = GrandLiveTotalTokensRow
-    GM_FRAGMENTS = GrandMastersFragmentsRow
-    LARC_STAR_GAUGE_GAIN = LArcStarGaugeGainRow
-    LARC_APTITUDE_POINTS = LArcAptitudePointsRow
-    UAF_SPORT_POINT_GAIN = UAFSportPointGainRow
-    ENERGY_RATIO = EnergyRatio
-    GFF_VEGETABLES = GFFVegetablesRow
-    GFF_VEGETABLES_DIST = GFFVegetablesDistributionRow
-    RMU_RESEARCH = RMUTotalResearchLevelRow
-    RMU_RESEARCH_DIST = RMUResearchDistributionRow
-    DYI_POINTS_DIST = DYIPointsDistributionRow
-    ONSEN_POINTS_DIST = OnsenPointsDistributionRow
-    DREAM_PARTNERS = DreamsPartnersRow
-    DP_GAIN = DreamPointsRow
+_EXTRA_ROW_SPECS = tuple(runtime_extensions.get_extra_row_types())
+RowTypes = Enum(
+    "RowTypes",
+    _BASE_ROW_TYPES + [(name, row_cls) for name, row_cls, _include in _EXTRA_ROW_SPECS],
+)
 
 
 class DefaultPreset(hte.Preset):
@@ -1600,5 +1098,7 @@ class DefaultPreset(hte.Preset):
         RowTypes.GAINED_STATS,
         RowTypes.USEFUL_BOND,
         RowTypes.GAINED_SKILLPT,
+        RowTypes.GAINED_ENERGY,
         RowTypes.FAIL_PERCENTAGE,
+        *(RowTypes[name] for name, _row_cls, include_in_default in _EXTRA_ROW_SPECS if include_in_default),
     ]

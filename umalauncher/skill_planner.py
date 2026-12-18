@@ -4,6 +4,7 @@ The aptitude, learned-group and grouped-knapsack rules follow Umapyoi's
 core/actions/packet_skills.py. The pure optimizer is identical in both projects.
 No game transactions or simulator calls live here.
 """
+import itertools
 import math
 import threading
 import time
@@ -11,12 +12,13 @@ import traceback
 import uuid
 from collections import OrderedDict
 from concurrent.futures import CancelledError, Future
+from urllib.parse import urljoin
 from loguru import logger
 import mdb
 import skill_simulation as sim
 from uma_rating import stat_rating
 from bashin_data import BashinJsonCache
-from skill_activation import race_conditions, skill_can_activate
+from skill_activation import build_activation_domains, race_conditions, skill_can_activate
 from skill_purchase_optimizer import optimize_purchases, purchase_order, purchase_tier
 
 SS_TARGET = 17500
@@ -35,13 +37,16 @@ APTITUDES = tuple((f'{prefix}=={i}', field) for prefix, fields in (
 
 
 def rank_name(score):
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or math.isnan(score):
+        raise ValueError(f'Invalid rating score: {score!r}')
     for threshold, name in RANKS:
         if score < threshold:
             return name
     for start, step, end, name in HIGH_RANKS:
         if score < end:
-            suffix = min(9, (score - start) // step)
+            suffix = min(9, int((score - start) // step))
             return name + (str(suffix) if suffix else '')
+    return HIGH_RANKS[-1][3] + '9'
 
 
 def catalog_row(catalog, sid):
@@ -64,7 +69,7 @@ def current_rating(chara, catalog):
     groups, inherited, unique = {}, 0, None
     for learned in chara['skill_array']:
         sid = learned['skill_id']
-        if str(sid).startswith('1'):
+        if 100000 <= sid < 200000:
             unique = learned
             continue
         row = catalog_row(catalog, sid)
@@ -88,7 +93,7 @@ def current_rating(chara, catalog):
 def trainee_key(chara, available):
     fields = {k: v for k, v in chara.items() if k.startswith('proper_') or k in (
         'start_time', 'card_id', 'talent_level', 'speed', 'stamina', 'power', 'guts',
-        'wiz', 'skill_point', 'race_running_style')}
+        'wiz', 'skill_point', 'race_running_style', 'fans', 'win_count')}
     fields['skills'] = sorted((s['skill_id'], s['level']) for s in chara['skill_array'])
     fields['hints'] = sorted((s['group_id'], s['rarity'], s.get('level', 0)) for s in chara['skill_tips_array'])
     return sim.fingerprint([fields, available])
@@ -112,7 +117,24 @@ STYLE_BASELINES = dict(NIGE=(201252, 201242), SEN=(201322, 201312),
                        SASI=(201392, 201382), OI=(201462, 201452))
 
 
-def rating_rows(chara, available, rows, catalog, published=None, style=None, cm=None, course=None):
+def build_catalog_families(catalog):
+    """Group and sort positive-rate non-unique catalog records by skill family."""
+    grouped = {}
+    for record in catalog.values():
+        if record['group_rate'] > 0 and record['skill_category'] != 5:
+            grouped.setdefault(record['group_id'] or record['id'], []).append(record)
+    families = {}
+    for group, family in grouped.items():
+        family.sort(key=lambda row: (row['group_rate'], row['id']))
+        tiers = tuple(
+            (rate, tuple(ranks))
+            for rate, ranks in itertools.groupby(family, key=lambda row: row['group_rate'])
+        )
+        families[group] = (family[0], tiers)
+    return families
+
+
+def rating_rows(chara, available, rows, catalog, published=None, style=None, cm=None, course=None, families=None):
     """Price eligible endpoints and classify their CM/activation priorities."""
     rating, acquired_groups = current_rating(chara, catalog)
     learned = {s['skill_id'] for s in chara['skill_array']}
@@ -120,6 +142,8 @@ def rating_rows(chara, available, rows, catalog, published=None, style=None, cm=
                    for tip in chara['skill_tips_array']}
     metrics = {int(s['id']): s.get('metrics', {}).get(style) for s in (published or {}).get('skills', [])}
     conditions = race_conditions(cm, course)
+    style_name = STYLE_NAMES.get(style)
+    activation_domains = build_activation_domains(conditions, style_name, chara)
 
     def cm_value(sid):
         value = (metrics.get(sid) or {}).get('mean')
@@ -136,21 +160,17 @@ def rating_rows(chara, available, rows, catalog, published=None, style=None, cm=
                     for sid in STYLE_BASELINES.get(style, ())
                     if sid in catalog and catalog[sid]['baseCost'] > 0 and (cm_value(sid) or 0) > 0]
     threshold = .5 * min(efficiencies, default=0)
-    families = {}
-    for record in catalog.values():
-        if record['group_rate'] > 0 and record['skill_category'] != 5:
-            families.setdefault(record['group_id'] or record['id'], []).append(record)
+    if families is None:
+        families = build_catalog_families(catalog)
     good_rates = {}
-    for group, family in families.items():
-        family.sort(key=lambda row: (row['group_rate'], row['id']))
+    for group, (_base, tiers) in families.items():
         full_cost = 0
-        for rate in sorted({record['group_rate'] for record in family}):
-            ranks = [record for record in family if record['group_rate'] == rate]
-            record = next((record for record in ranks if record['id'] in available), ranks[0])
+        for rate, ranks in tiers:
+            record = next((r for r in ranks if r['id'] in available), ranks[0])
             full_cost += rank_cost(record['id'])
             value = cm_value(record['id']) or 0
             if value > 0 and full_cost > 0 and value / full_cost >= threshold:
-                good_rates[group] = record['group_rate']
+                good_rates[group] = rate
                 break
     gold_groups = {catalog[sid]['group_id'] for sid in available
                    if sid in catalog and catalog[sid]['rarity'] > 1
@@ -212,8 +232,9 @@ def rating_rows(chara, available, rows, catalog, published=None, style=None, cm=
             row['group_rate'] > max(base['group_rate'], current_rate)) else 0
         good_rate = good_rates.get(group)
         activates = not inherited and skill_can_activate(
-            row, conditions, STYLE_NAMES.get(style), chara,
+            row, conditions, style_name, chara,
             {f'{style}_rate': (metrics.get(sid) or {}).get('effectiveRate', 0)},
+            domains=activation_domains,
         )
         if inherited:
             incremental, base_value, upgrade_value = 0.0, 0.0, 0.0
@@ -341,12 +362,16 @@ class SkillWindowData:
         published = None
         if mode != 'ace':
             if cm_id not in self.published:
-                value = self.bashin.load_json(sim.BASHIN_DATA_ROOT + cm['file'])
+                value = self.bashin.load_json(urljoin(sim.BASHIN_DATA_ROOT, cm['file']))
                 if not value.get('skills') or str(value.get('meta', {}).get('cmId')) != str(cm_id):
                     raise ValueError('Published CM evaluation is missing or invalid')
                 self.published[cm_id] = value
             published = self.published[cm_id]
-        rating, options = rating_rows(chara, available, rows, self.snapshot.catalog, published, style, cm, course)
+        cached_families = getattr(self.snapshot, 'families', None)
+        rating, options = rating_rows(
+            chara, available, rows, self.snapshot.catalog, published, style, cm, course,
+            families=cached_families,
+        )
         choices = selection.get('choices', {})
         plan = self._plan(rating, options, chara['skill_point'], choices, request.get('_cancelled')) if mode == 'rating' else None
         snapshot = dict(careerId=sim.career_id(chara), source='ace' if mode == 'ace' else 'published',
@@ -356,6 +381,11 @@ class SkillWindowData:
             benchmarkDefinitions=benchmarks, rating=dict(current=rating, availableSp=chara['skill_point'],
                 plan=plan, learnedIds=[str(s['skill_id']) for s in chara['skill_array']]))
         if mode == 'ace':
+            # A cached visualizer without the Solo control expects full-field results.
+            simulation_mode = selection.get('simulationMode', 'full')
+            if simulation_mode not in ('solo', 'full'):
+                raise ValueError('Invalid Ace simulation mode')
+            payload['simulationMode'] = snapshot['simulationMode'] = simulation_mode
             snapshot['meta']['effectivenessThresholdSeconds'] = payload['effectivenessThresholdSeconds']
             if 'racePool' in payload:
                 snapshot['racePool'] = payload['racePool']
@@ -453,6 +483,8 @@ class PreparationWorker:
             self.revision += 1
             self.pending = None
             self.completion = None
+            self.context_id = None
+            self.plan_version = -1
             if self.active_cancel:
                 self.active_cancel.set()
             if self.plan_pending:

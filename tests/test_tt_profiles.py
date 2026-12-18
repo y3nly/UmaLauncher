@@ -89,6 +89,14 @@ class TeamTrialsTests(unittest.TestCase):
                 self.assertNotIn('staminaByCourse',output['payload'])
                 self.assertLessEqual(output['snapshot']['rating']['plan']['plannedCost'],500)
                 self.assertIsNone(worker.replan(dict(contextId='stale',version=4,choices={})))
+                self.assertNotIn('simulationMode', output['snapshot'])
+                request['selection'].update(mode='ace')
+                for choice in (None, 'solo', 'full'):
+                    if choice:
+                        request['selection']['simulationMode'] = choice
+                    ace = worker.prepare(request)
+                    for data in (ace['snapshot'], ace['payload']):
+                        self.assertEqual(data['simulationMode'], choice or 'full')
 
     def test_invalid_pool_and_duplicate_ids_are_rejected(self):
         bad = copy.deepcopy(self.entries)

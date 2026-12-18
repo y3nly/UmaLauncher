@@ -41,7 +41,8 @@ STAT_RATING_SCORES = _build_stat_rating_table()
 
 def stat_rating(raw_value: Any) -> int:
     """Return the game's rating contribution for one displayed stat."""
-
+    if isinstance(raw_value, bool):
+        return 0
     try:
         value = min(MAX_STAT_VALUE, max(0, int(raw_value)))
     except (TypeError, ValueError):

@@ -354,6 +354,48 @@ class GrandmastersHelperTests(unittest.TestCase):
         self.assertRegex(html, r'>[x×]2<')
         self.assertNotIn('aria-label="Insight Tree"', html)
 
+    def test_insight_tree_disclosure_preference_persists_through_server_and_configure(self):
+        import types
+        import carrotjuicer
+        import settings as settings_mod
+        import umaserver
+
+        settings_store = {
+            "browser_topmost": False,
+            "browser_pair": True,
+            "gm_insight_tree_open": True,
+            "helper_theme": "dark",
+            "custom_theme_accent": "#4da6ff",
+        }
+        self.assertIn("gm_insight_tree_open", settings_mod.DefaultSettings._settings)
+        self.assertTrue(settings_mod.DefaultSettings._settings["gm_insight_tree_open"].hidden)
+        self.assertTrue(settings_mod.DefaultSettings._settings["gm_insight_tree_open"].value)
+
+        juicer = carrotjuicer.CarrotJuicer.__new__(carrotjuicer.CarrotJuicer)
+        juicer.threader = types.SimpleNamespace(settings=settings_store)
+
+        with mock.patch.object(umaserver, "_get_carrotjuicer", return_value=juicer):
+            client = umaserver.app.test_client()
+            resp = client.post("/gm-insight-tree", data="false", content_type="application/json")
+            self.assertEqual(resp.status_code, 200)
+            self.assertFalse(settings_store["gm_insight_tree_open"])
+
+            resp = client.post("/gm-insight-tree", data="true", content_type="application/json")
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(settings_store["gm_insight_tree_open"])
+
+            resp = client.post("/gm-insight-tree", data="false", content_type="application/json")
+            self.assertEqual(resp.status_code, 200)
+            self.assertFalse(settings_store["gm_insight_tree_open"])
+
+        browser = mock.Mock()
+        browser.threader = types.SimpleNamespace(settings=settings_store, carrotjuicer=None)
+        with mock.patch.object(carrotjuicer.helper_theme, "build_theme", return_value={}):
+            carrotjuicer.setup_modern_helper_page(browser, "https://gametora.com/umamusume/training-event-helper")
+        call_args = browser.execute_script.call_args.args
+        self.assertIn("gmDetailsOpen: arguments[4]", call_args[0])
+        self.assertIs(call_args[5], False)
+
 
 if __name__ == "__main__":
     unittest.main()
