@@ -1,4 +1,5 @@
 import base64
+import functools
 import io
 import os
 import sys
@@ -48,6 +49,14 @@ def get_asset(asset_path):
         if os.path.exists(source_path):
             return source_path
     return path
+
+
+@functools.lru_cache(maxsize=None)
+def get_helper_artwork_url(filename):
+    """Use an absolute loopback URL so the Legacy helper can load it too."""
+    if os.path.isfile(get_asset(f"_assets/training_helper/{filename}")):
+        return f"http://127.0.0.1:3150/training-helper/assets/{filename}"
+    return None
 
 
 def log_reset():

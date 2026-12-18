@@ -42,6 +42,7 @@ class _FakeDriver:
         self.service = service
         self.options = options
         self.fail_cdp = fail_cdp
+        self.webextension = Mock()
         self.cdp_calls = []
         self.get_calls = []
         self.quit_calls = 0

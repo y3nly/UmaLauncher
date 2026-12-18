@@ -4,11 +4,13 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "umalauncher"))
 
+import helper_table
 import helper_table_elements
 import umaserver
 
@@ -49,8 +51,8 @@ class HelperAndServerFunctionalTests(unittest.TestCase):
             },
             "g1_races": [{
                 "name": "Fixture Stakes",
-                "thumb_url": "https://example.test/race.png",
-            }],
+                "thumb_url": helper_table.util.get_helper_artwork_url("race_banners/9020.webp"),
+            }, {"name": "Race without artwork", "thumb_url": None}],
         }
         command_info = {
             facility: {"partners": []}
@@ -67,6 +69,8 @@ class HelperAndServerFunctionalTests(unittest.TestCase):
             rendered.index('class="modern-g1-panel"'),
             rendered.index('class="modern-gl-panel"'),
         )
+        self.assertIn('src="http://127.0.0.1:3150/training-helper/assets/race_banners/9020.webp"', rendered)
+        self.assertIn('title="Race without artwork">Race without artwork</span>', rendered)
         token_positions = [
             rendered.index(f'aria-label="{label} {value}"')
             for label, value in (
@@ -95,6 +99,7 @@ class HelperAndServerFunctionalTests(unittest.TestCase):
         self.assertEqual(dashboard.status_code, 200)
         self.assertIn(b"Training Helper | UmaLauncher", dashboard.data)
         self.assertIn(b'id="open-events"', dashboard.data)
+        self.assertIn(b'img-src', dashboard.data)
         dashboard.close()
 
         icon = client.get("/training-helper/assets/guts.png")
@@ -102,8 +107,28 @@ class HelperAndServerFunctionalTests(unittest.TestCase):
         self.assertTrue(icon.data.startswith(b"\x89PNG"))
         icon.close()
 
+        for path in ("race_banners/9020.webp", "portraits/1001.webp", "race_ribbons/utx_txt_grade_ribbon_05.webp"):
+            with self.subTest(path=path), client.get(f"/training-helper/assets/{path}") as image:
+                self.assertEqual(image.status_code, 200)
+                self.assertEqual(image.mimetype, "image/webp")
+
         self.assertEqual(client.post("/open-event-window").status_code, 200)
         self.assertTrue(juicer.open_event_window)
+
+    def test_g1_banner_uses_master_thumbnail_id_for_alternate_program(self):
+        programs = {
+            1: {"base_program_id": 2, "race_instance_id": 123456},
+            2: {"base_program_id": 0, "race_grade": 100, "race_thumbnail_id": 9020},
+        }
+        with (
+            patch.object(helper_table.mdb, "get_program_id_data", programs.get),
+            patch.object(helper_table.mdb, "get_race_program_name_dict", return_value={2: "Fixture Stakes"}),
+        ):
+            races = helper_table.get_modern_g1_races([{"program_id": 1}, {"program_id": 2}])
+        self.assertEqual(races, [{
+            "name": "Fixture Stakes",
+            "thumb_url": "http://127.0.0.1:3150/training-helper/assets/race_banners/9020.webp",
+        }])
 
 
 if __name__ == "__main__":

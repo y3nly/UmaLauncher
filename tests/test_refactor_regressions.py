@@ -372,7 +372,7 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
                 {},
             )
 
-    def test_chromium_setup_uses_app_url_and_hides_crash_restore_bubble(self):
+    def test_chromium_setup_filters_before_navigation_and_hides_crash_restore_bubble(self):
         captured = {}
 
         class FakeOptions:
@@ -392,6 +392,7 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
         class FakeDriver:
             def __init__(self, service, options):
                 captured["options"] = options
+                self.webextension = Mock()
                 self.cdp_calls = []
                 self.get_calls = []
                 self.command_executor = SimpleNamespace(
@@ -402,6 +403,7 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
                 self.cdp_calls.append((cmd, params))
 
             def get(self, url):
+                self.webextension.install.assert_called_once()
                 self.get_calls.append(url)
 
             def quit(self):
@@ -426,12 +428,11 @@ class HorsiumWindowRegressionTests(unittest.TestCase):
                 )
 
         opts = captured["options"]
-        self.assertIn("--app=http://127.0.0.1:3150/training-helper", opts.args)
-        self.assertNotIn("--app=about:blank", opts.args)
+        self.assertIn("--app=about:blank", opts.args)
         self.assertIn("--hide-crash-restore-bubble", opts.args)
-        self.assertFalse(opts.enable_bidi)
-        self.assertFalse(opts.enable_webextensions)
-        self.assertEqual(driver.get_calls, [])
+        self.assertTrue(opts.enable_bidi)
+        self.assertTrue(opts.enable_webextensions)
+        self.assertEqual(driver.get_calls, ["http://127.0.0.1:3150/training-helper"])
 
     def test_fit_modern_table_width_skips_resize_when_minimized(self):
         bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)

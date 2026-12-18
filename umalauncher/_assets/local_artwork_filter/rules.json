@@ -1,0 +1,21 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {"type": "block"},
+    "condition": {
+      "regexFilter": "^https?://",
+      "resourceTypes": ["image"],
+      "excludedRequestDomains": ["127.0.0.1", "localhost"]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1,
+    "action": {"type": "block"},
+    "condition": {
+      "regexFilter": "^https?://[^?#]+\\.(avif|bmp|gif|ico|jpe?g|png|svgz?|webp)([?#]|$)",
+      "excludedRequestDomains": ["127.0.0.1", "localhost"]
+    }
+  }
+]

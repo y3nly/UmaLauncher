@@ -11,11 +11,10 @@ _MANT_TILE_STYLE = (
 )
 _MANT_ICON_STYLE = "position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);"
 _MANT_HAMMER_GLOW = "box-shadow: 0px 0px 10px 7px rgba(255,0,0,0.65); border-radius:4px;"
-_MANT_RIBBON_URL_PREFIX = "https://gametora.com/images/umamusume/race_ribbons/utx_txt_grade_ribbon_"
 _MANT_RIBBON_CODES = {
-    300: "03",  # G3
-    200: "04",  # G2
-    100: "05",  # G1
+    300: (3, "G3"),
+    200: (4, "G2"),
+    100: (5, "G1"),
 }
 _UAF_REQUIRED_RANK_TO_EFFECT = {
     -1: 17,  # Janky hack for UAF end
@@ -364,8 +363,13 @@ def generate_mant_races_div(main_info, ribbon_renderer=None):
         if ribbon_renderer is not None:
             ribbon_html = ribbon_renderer(race_grade)
         else:
-            code = _MANT_RIBBON_CODES.get(race_grade, "07")
-            ribbon_html = f'<img src="{_MANT_RIBBON_URL_PREFIX}{code}.png" width="51" height="18.5" style="vertical-align:middle;"/>'
+            ribbon, grade_name = _MANT_RIBBON_CODES.get(race_grade, (7, "EX"))
+            race_img_url = util.get_helper_artwork_url(f"race_ribbons/utx_txt_grade_ribbon_{ribbon:02}.webp")
+            ribbon_html = (
+                f'<img src="{race_img_url}" width="51" height="18.5" style="vertical-align:middle" alt="{grade_name}">'
+                if race_img_url
+                else grade_name
+            )
 
         surface = race_surfaces[program_id]
         distance = race_distances[program_id]

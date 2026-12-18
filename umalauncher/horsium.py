@@ -5,6 +5,7 @@
 # Interacting with the browser will be done through this class.
 import json
 import os
+import shutil
 import socket
 import traceback
 import time
@@ -107,7 +108,12 @@ def firefox_setup(helper_url, settings):
     logger.debug(f"Firefox binary path: {binary_path}")
     
     browser = FirefoxWebDriver(service=firefox_service, options=options)
-    browser.get(helper_url)
+    try:
+        browser.install_addon(util.get_asset("_assets/local_artwork_filter"), temporary=True)
+        browser.get(helper_url)
+    except Exception:
+        browser.quit()
+        raise
     browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
     return browser
 
@@ -404,6 +410,8 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
     service.creation_flags = CREATE_NO_WINDOW
     options = options_class()
     set_browser_version(options, settings)
+    options.enable_bidi = True
+    options.enable_webextensions = True
 
     options.page_load_strategy = 'eager'
 
@@ -422,6 +430,14 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
     browser = None
     try:
         _clear_chromium_crash_flag(per_port_profile)
+        # Chromium writes indexed rules beside the manifest; isolate them per profile.
+        artwork_filter = os.path.join(per_port_profile, "local_artwork_filter")
+        os.makedirs(artwork_filter, exist_ok=True)
+        for filename in ("manifest.json", "rules.json"):
+            shutil.copyfile(
+                util.get_asset(f"_assets/local_artwork_filter/{filename}"),
+                os.path.join(artwork_filter, filename),
+            )
 
         options.add_argument(f"--user-data-dir={per_port_profile}")
         options.add_argument(f"--remote-debugging-port={port}")
@@ -431,7 +447,7 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         options.add_argument("--hide-crash-restore-bubble")
 
         if not settings['enable_browser_override']:
-            options.add_argument("--app=" + helper_url)
+            options.add_argument("--app=about:blank")
 
         browser = driver_class(service=service, options=options)
         service_pid = getattr(getattr(service, "process", None), "pid", None)
@@ -555,14 +571,14 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         blocked_urls.extend(get_bundled_blocklist())
         blocked_urls = list(dict.fromkeys(blocked_urls))
 
+        browser.webextension.install(path=artwork_filter)
         browser.execute_cdp_cmd("Network.enable", {})
         browser.execute_cdp_cmd(
             "Network.setBlockedURLs",
             {"urls": blocked_urls}
         )
 
-        if settings['enable_browser_override']:
-            browser.get(helper_url)
+        browser.get(helper_url)
 
         # Browser startup, CDP configuration, and an explicit initial navigation
         # can legitimately take longer than an ordinary runtime command. Apply the

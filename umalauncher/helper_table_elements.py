@@ -820,15 +820,17 @@ class Preset:
                 continue
             name = str(race.get("name") or "G1 race")
             thumb_url = str(race.get("thumb_url") or "")
-            if not thumb_url:
-                continue
             escaped_name = html_lib.escape(name, quote=True)
-            escaped_url = html_lib.escape(thumb_url, quote=True)
+            artwork = escaped_name
+            if thumb_url:
+                escaped_url = html_lib.escape(thumb_url, quote=True)
+                artwork = (
+                    f'<img src="{escaped_url}" alt="{escaped_name}" '
+                    'width="68" height="34" loading="lazy" decoding="async">'
+                )
             g1_race_names.append(name)
             g1_race_items.append(
-                f'<span class="modern-g1-race" title="{escaped_name}">'
-                f'<img src="{escaped_url}" alt="{escaped_name}" '
-                'width="68" height="34" loading="lazy" decoding="async"></span>'
+                f'<span class="modern-g1-race" title="{escaped_name}">{artwork}</span>'
             )
         if not g1_race_items:
             return ""
@@ -1206,7 +1208,11 @@ class Preset:
 
         turns_left = next_race["turn"] - cur_turn
         text = f"<p><b>{turns_left} turn{'' if turns_left == 1 else 's'}</b> until</p>"
-        img = f'<img width=100 height=50 src="{next_race["thumb_url"]}"/>'
+        race_name = html_lib.escape(next_race.get("name") or "Scheduled race", quote=True)
+        artwork = f"<strong>{race_name}</strong>"
+        if next_race.get("thumb_url"):
+            thumb_url = html_lib.escape(next_race["thumb_url"], quote=True)
+            artwork = f'<img width="100" height="50" src="{thumb_url}" alt="{race_name}">'
 
         fan_warning = ""
         if main_info["fans"] < next_race["fans"]:
@@ -1215,7 +1221,7 @@ class Preset:
 
         return (
             '<div id="schedule" style="display: flex; flex-direction: column; justify-content: center; align-items: center;">'
-            f'<div id="schedule-race-container" style="display: flex; align-items: center; gap: 0.5rem;">{text}{img}</div>'
+            f'<div id="schedule-race-container" style="display: flex; align-items: center; gap: 0.5rem;">{text}{artwork}</div>'
             f"{fan_warning}</div>"
         )
 
