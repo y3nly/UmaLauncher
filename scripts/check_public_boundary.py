@@ -12,9 +12,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 GLOBALSIM_HASHES = {
-    "GlobalSim-source.zip": "b2dadc1f64ffc91958673b1bbb710d23e2569121d83c12d61fa78ecfb92a0d4a",
+    "GlobalSim-source.zip": "f44b78bb91ec4d9796df8be2d225b1bf4eabd6b5039f410514a9347d5e77a81e",
     "umalauncher/_assets/globalsim/race_engine_rs_v2.exe":
-        "3ede2afb58f1a232f06b3b3367725940798be698d6f8c13a144f6fd03b4daca8",
+        "c2c54e6f8a7c18e9815adc3e45ce9a05b1459dbaf1c16bee2fd6e8545ebe506a",
 }
 
 GLOBALSIM_FILES = {
