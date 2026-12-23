@@ -2,7 +2,7 @@
 
 The Ace Skill Helper uses a modified Windows x86-64 build of
 [GlobalSim](https://github.com/daftuyda/GlobalSim), licensed AGPL-3.0-only.
-Modified December 13–23, 2026 (5105540) for paired comparisons, streaming
+Modified December 13–23, 2026 (84e24a5) for paired comparisons, streaming
 skill statistics, adaptive stopping and fixes to Lyrical Journey and Ever
 Supreme. See LICENSE, NOTICE and licenses/.
 
