@@ -357,7 +357,15 @@ def generate_mant_races_div(main_info, ribbon_renderer=None):
         race_grade = mdb.get_program_id_grade(program_id)
         if not race_grade:
             logger.error(f"Race grade not found for program id {program_id}")
+            continue
         if race_grade in (800, 700, 400):
+            continue
+        if (
+            program_id not in race_surfaces
+            or program_id not in race_distances
+            or program_id not in race_names
+        ):
+            logger.error(f"Race details not found for program id {program_id}")
             continue
 
         if ribbon_renderer is not None:

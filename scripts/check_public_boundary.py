@@ -63,6 +63,10 @@ FORBIDDEN_SOURCE_PATHS = {
 }
 
 FORBIDDEN_SOURCE_PREFIXES = (
+    "cloudflare/",
+    "tests/test_private_",
+    "tests/test_gm_advisor_private",
+    "tests/test_rl_model_updates",
     "umalauncher/umalauncher_private/",
     "umalauncher/_assets/icon/steam/",
     "umalauncher/external/",
@@ -76,15 +80,30 @@ FORBIDDEN_SOURCE_PREFIXES = (
 FORBIDDEN_SOURCE_TOKENS = (
     "gm_advisor",
     "gm_rl_live",
+    "gm_rl_models",
     "gmturnadvisor",
+    "bashin.app/rl",
+    "event-observations",
+    "ul_rl_model_feed_url",
+    "ul_event_write_token",
+    "gm_rl_offline",
+    "recommendations-models",
+    "rl-model-select",
     "modern-gm-rec",
+    "modern-g1-odds",
+    "modern-g1-win",
     "rl-dialog-backdrop",
     "rl-choice-badge",
     "ul_set_event_recommendation",
+    "ul_clear_event_rewards",
     "gm_turn_recommendation",
     "rleventrecommendation",
     "ul_set_recommendations_toggle",
     "share_event_outcomes",
+    "bundled_manifest.json",
+    "event_statistics",
+    "event_collection",
+    "event_observer",
     "event_reward_parser",
     "_active_event_prediction",
     "sanitize_event_prediction",
@@ -106,13 +125,17 @@ FORBIDDEN_SOURCE_TOKENS = (
 
 SCANNED_SOURCE_SUFFIXES = {
     ".bat",
+    ".cjs",
     ".css",
     ".html",
     ".js",
     ".json",
     ".md",
+    ".mjs",
     ".py",
     ".spec",
+    ".sql",
+    ".toml",
     ".yaml",
     ".yml",
 }
@@ -154,8 +177,14 @@ REQUIRED_ARCHIVE_FILES = {
 }
 
 FORBIDDEN_ARCHIVE_MODULE_ROOTS = {
+    "core",
     "gm_advisor",
+    "gm_rl_models",
+    "event_collection",
+    "event_observer",
     "event_prediction",
+    "event_statistics",
+    "training_rows",
     "training_sim",
     "event_reward_parser",
     "external",
@@ -186,7 +215,11 @@ FORBIDDEN_ARCHIVE_FILES = {
 
 
 def _is_private_payload(path: str) -> bool:
-    return path.endswith(".npz") or Path(path).name == "event-write.key"
+    name = Path(path).name
+    return (
+        path.endswith((".npz", ".json.gz"))
+        or name in {"event-write.key", "private_outcome_layout.cjs", "event_outcome_packet_notes.md", "create_version_private.py"}
+    )
 
 
 def _tracked_paths() -> set[str]:
@@ -230,7 +263,8 @@ def _failures_for_source() -> list[str]:
     for relative_path in sorted(tracked):
         if relative_path == checker_path:
             continue
-        if Path(relative_path).suffix.lower() not in SCANNED_SOURCE_SUFFIXES:
+        p = Path(relative_path)
+        if p.suffix.lower() not in SCANNED_SOURCE_SUFFIXES and p.name != ".gitignore":
             continue
 
         absolute_path = REPO_ROOT / Path(relative_path)

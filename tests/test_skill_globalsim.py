@@ -201,6 +201,61 @@ class GlobalSimTests(unittest.TestCase):
             for sid in ("200502", "200891"):
                 self.assertEqual(rows[sid], {"soloEffect": "fieldOnly"})
 
+    def test_inactive_zero_fast_path_matches_full_summary_and_mixed_scenarios(self):
+        times = [100.0] * 10
+        scales = [8.0] * 10
+        ratios = [1.0] * 10
+
+        fast = gs.Samples()
+        fast.add_zeros(10)
+        full = gs.Samples()
+        full.add(times, {"finishTimeRaw": times})
+
+        for preview in (True, False):
+            self.assertEqual(
+                fast.summary(scales, 0.05, availability=0.5, preview=preview, baseline_ratios=ratios),
+                full.summary(scales, 0.05, availability=0.5, preview=preview, baseline_ratios=ratios),
+            )
+
+        # Mixed scenario: inactive first, then active later.
+        fast.add([100.0, 100.0], {"finishTimeRaw": [99.0, 100.0]})
+        full.add([100.0, 100.0], {"finishTimeRaw": [99.0, 100.0]})
+        self.assertEqual(
+            fast.summary([8.0] * 12, 0.05, preview=False, baseline_ratios=[1.0] * 12),
+            full.summary([8.0] * 12, 0.05, preview=False, baseline_ratios=[1.0] * 12),
+        )
+
+    def test_streaming_progress_throttles_rapid_intermediate_chunks(self):
+        payload = evaluation(256)
+        payload.update(collectLocationTelemetry=False, evaluationComparisons=[], adaptiveStopping=False)
+        progress = []
+
+        def exchange_stream(process, request):
+            for offset in (32, 96, 160, 224, 256):
+                n = 32 if offset == 32 else (32 if offset == 256 else 64)
+                cands = {
+                    entry["skillId"]: dict(finishTimeRaw=[99.5] * n)
+                    for entry in request["candidates"]
+                }
+                yield dict(kind="chunk", completed=offset, total=256,
+                           baseline=dict(finishTimeRaw=[100.0] * n),
+                           candidates=cands, comparisons={})
+
+        with patch.object(gs, "_exchange_stream", side_effect=exchange_stream):
+            field = gs.Field(ASSETS, payload, {})
+            ids = set(map(str, payload["acquiredSkillIds"] + payload["unacquiredSkillIds"]))
+            for style in sim.STYLES:
+                ids.update(gs._opponent_skills(field.arch, style, field.courses["10504"], 1,
+                                               payload["baseSetting"]))
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "skills.json"
+                path.write_text(json.dumps(dict.fromkeys(ids, {"rarity": 1})))
+                output = gs.evaluate(None, ASSETS, payload, path, progress.append)
+
+        # First chunk at 32 always publishes; rapid subsequent chunks within 300ms are throttled.
+        self.assertEqual([p["completed"] for p in progress], [32])
+        self.assertEqual(output["runs"], 256)
+
 
 if __name__ == "__main__":
     unittest.main()

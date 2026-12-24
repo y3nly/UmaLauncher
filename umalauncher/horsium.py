@@ -10,6 +10,7 @@ import traceback
 import time
 import threading
 import queue
+from concurrent.futures import Future, wait
 from functools import wraps
 from urllib.parse import urlparse
 from subprocess import CREATE_NO_WINDOW
@@ -20,10 +21,12 @@ import win32gui
 import win32process
 from loguru import logger
 from selenium.common.exceptions import (
+    InvalidSessionIdException,
     NoSuchElementException,
     NoSuchFrameException,
     NoSuchWindowException,
     StaleElementReferenceException,
+    TimeoutException,
     WebDriverException,
 )
 from selenium.webdriver.common.by import By
@@ -58,6 +61,8 @@ _DRIVER_TERMINATE_WAIT_SECONDS = 1.0
 ADBLOCK_RULES_CACHE = None
 ADBLOCK_MINIMUM_DOMAIN_COUNT = 1_000
 WEBDRIVER_COMMAND_TIMEOUT = 10.0
+WEBDRIVER_STARTUP_TIMEOUT = 25.0
+CHROMIUM_NETWORK_SETUP_TIMEOUT = 3.0
 MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 1
 AUTOMATIC_RECOVERY_RESET_SECONDS = 60.0
 AUTOMATIC_RECOVERY_COOLDOWN_SECONDS = 120.0
@@ -66,7 +71,7 @@ PAGE_NAVIGATION_POLL_INTERVAL = 0.1
 
 
 class FrameOperationTimeoutError(TimeoutError):
-    """Raised when a child iframe times out while the top-level page remains healthy."""
+    """A frame timed out. Let the next top-level action assess the window."""
 
 
 def set_browser_version(options: ArgOptions, settings):
@@ -108,11 +113,11 @@ def firefox_setup(helper_url, settings):
     
     browser = FirefoxWebDriver(service=firefox_service, options=options)
     try:
+        browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
         browser.get(helper_url)
-    except Exception:
-        browser.quit()
+    except Exception as exc:
+        retire_driver(browser, force=isinstance(exc, (ReadTimeoutError, TimeoutError)))
         raise
-    browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
     return browser
 
 def get_bundled_blocklist():
@@ -438,17 +443,16 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
             options.add_argument("--app=" + helper_url)
 
         browser = driver_class(service=service, options=options)
+        browser._ul_profile_key = profile_key
+        browser._ul_profile_dir = per_port_profile
+        browser._ul_extra_browser_names = extra_browser_names
         service_pid = getattr(getattr(service, "process", None), "pid", None)
-        browser_pids = _collect_driver_browser_pids(
+        browser._ul_service_pid = service_pid
+        browser._ul_browser_pids = _collect_driver_browser_pids(
             browser,
             profile_dir=per_port_profile,
             extra_browser_names=extra_browser_names,
         )
-        browser._ul_profile_key = profile_key
-        browser._ul_profile_dir = per_port_profile
-        browser._ul_service_pid = service_pid
-        browser._ul_browser_pids = set(browser_pids)
-        browser._ul_extra_browser_names = extra_browser_names
 
         # List of patterns to block
         blocked_urls = [
@@ -559,35 +563,31 @@ def chromium_setup(service, options_class, driver_class, profile, helper_url, se
         blocked_urls.extend(get_bundled_blocklist())
         blocked_urls = list(dict.fromkeys(blocked_urls))
 
+        # Selenium defaults to 120s even for these local DevTools commands.
+        browser.command_executor.client_config.timeout = CHROMIUM_NETWORK_SETUP_TIMEOUT
         browser.execute_cdp_cmd("Network.enable", {})
         browser.execute_cdp_cmd(
             "Network.setBlockedURLs",
             {"urls": blocked_urls}
         )
 
+        browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
         if settings['enable_browser_override']:
             browser.get(helper_url)
-
-        # Browser startup, CDP configuration, and an explicit initial navigation
-        # can legitimately take longer than an ordinary runtime command. Apply the
-        # short deadline only after initialization so a stalled dashboard script
-        # cannot freeze the packet thread without making startup brittle.
-        browser.command_executor.client_config.timeout = WEBDRIVER_COMMAND_TIMEOUT
-    except Exception:
-        service_pid = getattr(getattr(service, "process", None), "pid", None)
-        browser_pids = set(getattr(browser, "_ul_browser_pids", ())) if browser is not None else set()
+    except Exception as exc:
         if browser is not None:
+            # Don't send a retryable DELETE /session to an unresponsive driver.
+            # The reaper keeps the profile reserved until cleanup completes.
+            retire_driver(browser, force=isinstance(exc, (ReadTimeoutError, TimeoutError)))
+        else:
             try:
-                browser.quit()
-            except Exception:
-                pass
-        _reap_driver_processes(
-            browser_pids=browser_pids,
-            service_pid=service_pid,
-            profile_dir=per_port_profile,
-            extra_browser_names=extra_browser_names,
-        )
-        _release_chromium_profile(profile_key)
+                _reap_driver_processes(
+                    service_pid=getattr(getattr(service, "process", None), "pid", None),
+                    profile_dir=per_port_profile,
+                    extra_browser_names=extra_browser_names,
+                )
+            finally:
+                _release_chromium_profile(profile_key)
         raise
 
     logger.debug(f"Chromium started on debug port {port} using profile {per_port_profile}")
@@ -638,6 +638,37 @@ BROWSER_LIST = {
     'Edge': edge_setup,
 }
 
+def _start_browser(browser_setup, url, settings):
+    """Bound the wait even when Selenium hangs before it returns a driver."""
+    result = Future()
+
+    def start():
+        try:
+            driver = browser_setup(url, settings)
+        except Exception as exc:
+            result.set_exception(exc)
+        else:
+            result.set_result(driver)
+
+    def retire_late_driver(future):
+        if future.exception() is None:
+            late_driver = future.result()
+            with _DRIVER_REAPER_LOCK:
+                stopping = _DRIVER_REAPER_STOPPING
+            if stopping:
+                quit_one_driver(late_driver, force=True)
+            else:
+                retire_driver(late_driver, force=True)
+
+    threading.Thread(target=start, name="webdriver-startup", daemon=True).start()
+    done, _ = wait([result], timeout=WEBDRIVER_STARTUP_TIMEOUT)
+    if not done:
+        # add_done_callback also covers completion racing the deadline.
+        result.add_done_callback(retire_late_driver)
+        raise TimeoutError(f"{browser_setup.__name__} exceeded {WEBDRIVER_STARTUP_TIMEOUT:g}s")
+    return result.result()
+
+
 def urls_match(url1, url2):
     url1 = url1[:-1] if url1.endswith('/') else url1
     url2 = url2[:-1] if url2.endswith('/') else url2
@@ -683,6 +714,7 @@ class BrowserWindow:
         self._browser_pids = set()
         self._page_title = None
         self._opening_tab = False
+        self._frame_restore_pending = False
         self._started_session = False
         self._ever_opened = False
         self._automatic_recovery_attempts = 0
@@ -720,7 +752,7 @@ class BrowserWindow:
             browser_name, browser_setup = browser_data
             try:
                 logger.info("Attempting " + str(browser_setup.__name__))
-                driver = browser_setup(self.url, self.settings)
+                driver = _start_browser(browser_setup, self.url, self.settings)
                 self.browser_name = browser_name
                 break
             except Exception as e:
@@ -767,6 +799,7 @@ class BrowserWindow:
                     # Healthy commands use the lightweight page sentinel in
                     # ensure_focus and avoid this remote call.
                     self.driver.switch_to.default_content()
+                    self._frame_restore_pending = False
                     page_state = self.driver.execute_script(
                         self.PAGE_SENTINEL_SCRIPT
                     )
@@ -852,20 +885,14 @@ class BrowserWindow:
                     return
                 if not self.driver:
                     return
-                if not self.driver.window_handles:
+                handles = self.driver.window_handles
+                if not handles:
                     self._retire_driver()
                     return
-            except WebDriverException:
-                logger.error("Failed to get window handles")
-                logger.error(traceback.format_exc())
-                self._retire_driver()
-                return
-
-            self.active_tab_handle = self.driver.window_handles[0]
-            self._ever_opened = True
-            self.driver.switch_to.window(self.active_tab_handle)
-            self._opening_tab = True
-            try:
+                self.active_tab_handle = handles[0]
+                self.driver.switch_to.window(self.active_tab_handle)
+                self._ever_opened = True
+                self._opening_tab = True
                 self.run_script_at_launch()
                 self._capture_window_identity()
                 self.last_window_rect = self.driver.get_window_rect()
@@ -935,6 +962,9 @@ class BrowserWindow:
                 for _attempt in range(3):
                     if self.driver:
                         try:
+                            if getattr(self, "_frame_restore_pending", False):
+                                self.driver.switch_to.default_content()
+                                self._frame_restore_pending = False
                             page_state = self.driver.execute_script(
                                 self.PAGE_SENTINEL_SCRIPT
                             )
@@ -1228,7 +1258,7 @@ class BrowserWindow:
                 if is_currently_topmost:
                     win32gui.SetWindowPos(helper_hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
 
-                if is_pair_mode and foreground_hwnd == game_hwnd:
+                if is_pair_mode and foreground_hwnd == game_hwnd and (focus_changed or just_entered_context):
                     win32gui.SetWindowPos(helper_hwnd, game_hwnd, 0, 0, 0, 0, flags)
 
         except Exception:
@@ -1278,55 +1308,73 @@ class BrowserWindow:
             ):
                 return False
 
-        restore_frame = True
+        # The caller holds _driver_lock. Give the local page a chance to
+        # detach a stuck child just before the WebDriver HTTP timeout expires.
+        config = driver.command_executor.client_config
+        original_timeout = config.timeout
+        guard = "return window.UL_GUARD_EVENT_FRAME?.(arguments[0], arguments[1]);"
+        guarded = False
+        timed_out = False
+        failed = False
         try:
+            config.timeout = timeout + 1.0
+            if isinstance(frame_reference, str):
+                guarded = driver.execute_script(
+                    guard,
+                    frame_reference,
+                    int((timeout + 0.5) * 1000),
+                ) is True
             WebDriverWait(driver, timeout, poll_frequency=0.1).until(
                 switch_when_available
             )
-            return operation(driver)
-        except ReadTimeoutError as exc:
-            # A stalled third-party iframe (e.g. GameTora) can time out even
-            # while the local Modern helper page stays responsive. Probe the
-            # top-level page so ensure_focus does not tear down a healthy window.
-            # A frozen session already used the command timeout. Bound the
-            # recovery probe and don't repeat a failed restore in finally.
-            restore_frame = False
-            config = driver.command_executor.client_config
-            original_timeout = config.timeout
-            config.timeout = 2.0
-            try:
-                driver.switch_to.default_content()
-                page_state = driver.execute_script(self.PAGE_SENTINEL_SCRIPT)
-                top_level_healthy = (
-                    isinstance(page_state, dict)
-                    and page_state.get("ready") is True
-                    and urls_match(page_state.get("url", ""), self.url)
-                )
-            except Exception:
-                top_level_healthy = False
-            finally:
-                config.timeout = original_timeout
-            if top_level_healthy:
-                raise FrameOperationTimeoutError(
-                    f"Frame operation timed out in {frame_reference!r} "
-                    "while top-level helper page remained healthy"
-                ) from exc
+            result = operation(driver)
+        except (ReadTimeoutError, TimeoutException) as exc:
+            timed_out = True
+            failed = True
+            raise FrameOperationTimeoutError(f"Timed out in frame {frame_reference!r}") from exc
+        except Exception:
+            failed = True
             raise
         finally:
-            # Do not let a successful or failing iframe operation leak its
-            # browsing context into the next dashboard command, and do not
-            # mask the original error if the browser has already disconnected.
-            if restore_frame:
+            # Only use an aggressive 0.5s cleanup timeout when the operation
+            # actually timed out; a healthy command shouldn't fail on a brief
+            # browser pause during context restore.
+            config.timeout = 0.5 if timed_out else min(original_timeout, 2.0)
+            try:
                 try:
                     driver.switch_to.default_content()
-                except Exception:
-                    logger.debug(
-                        "Could not restore top-level frame context:\n"
-                        f"{traceback.format_exc()}"
-                    )
+                except (NoSuchWindowException, InvalidSessionIdException):
+                    if not failed:
+                        raise
+                except (WebDriverException, ReadTimeoutError) as exc:
+                    self._frame_restore_pending = True
+                    if not failed:
+                        raise FrameOperationTimeoutError(
+                            f"Could not leave frame {frame_reference!r}"
+                        ) from exc
+                else:
+                    if guarded:
+                        try:
+                            still_attached = driver.execute_script(guard, frame_reference, 0)
+                        except (NoSuchWindowException, InvalidSessionIdException):
+                            if not failed:
+                                raise
+                        except (WebDriverException, ReadTimeoutError) as exc:
+                            if not failed:
+                                raise FrameOperationTimeoutError(
+                                    f"Could not disarm frame guard for {frame_reference!r}"
+                                ) from exc
+                        else:
+                            if still_attached is False and not failed:
+                                raise FrameOperationTimeoutError(
+                                    f"Detached stalled frame {frame_reference!r}"
+                                )
+            finally:
+                config.timeout = original_timeout
+        return result
 
     @ensure_focus
-    def run_in_frame(self, frame_reference, operation, timeout=10):
+    def run_in_frame(self, frame_reference, operation, timeout=6):
         """Run ``operation(driver)`` in a frame, then restore top-level context."""
         return self.run_frame_operation(frame_reference, operation, timeout)
 
@@ -1336,7 +1384,7 @@ class BrowserWindow:
         frame_reference,
         script,
         *args,
-        timeout=10,
+        timeout=3,
     ):
         """Execute JavaScript in a frame selected by id/name or WebElement."""
         return self.run_frame_operation(
@@ -1446,6 +1494,7 @@ class BrowserWindow:
         with self._driver_lock:
             driver = self.driver
             active_tab_handle = self.active_tab_handle
+            self._frame_restore_pending = False
             self.driver = None
             self.active_tab_handle = None
         if driver is None:
@@ -1485,6 +1534,7 @@ class BrowserWindow:
     def _retire_driver(self):
         with self._driver_lock:
             driver = self.driver
+            self._frame_restore_pending = False
             self.driver = None
             self.active_tab_handle = None
             self._cached_hwnd = 0
@@ -1499,6 +1549,7 @@ def quit_one_driver(
     active_tab_handle=None,
     window=None,
     rect_callback=None,
+    force=False,
 ):
     logger.debug(f"Closing driver in thread {threading.get_ident()}")
     profile_key = getattr(driver, "_ul_profile_key", None) if driver else None
@@ -1508,7 +1559,7 @@ def quit_one_driver(
     if driver and not service_pid:
         service_pid = getattr(getattr(getattr(driver, "service", None), "process", None), "pid", None)
     browser_pids = set(getattr(driver, "_ul_browser_pids", ())) if driver else set()
-    if driver:
+    if driver and not force:
         browser_pids.update(
             _collect_driver_browser_pids(
                 driver,
@@ -1518,7 +1569,7 @@ def quit_one_driver(
         )
 
     try:
-        if driver:
+        if driver and not force:
             if close_tab:
                 try:
                     if active_tab_handle in driver.window_handles:
@@ -1541,14 +1592,17 @@ def quit_one_driver(
             except Exception:
                 logger.debug(f"WebDriver cleanup failed:\n{traceback.format_exc()}")
     finally:
-        if driver:
-            _reap_driver_processes(
-                browser_pids=browser_pids,
-                service_pid=service_pid,
-                profile_dir=profile_dir,
-                extra_browser_names=extra_browser_names,
-            )
-        _release_chromium_profile(profile_key)
+        try:
+            if driver:
+                _reap_driver_processes(
+                    browser_pids=browser_pids,
+                    service_pid=service_pid,
+                    profile_dir=profile_dir,
+                    extra_browser_names=extra_browser_names,
+                    wait_timeout=0 if force else _DRIVER_EXIT_WAIT_SECONDS,
+                )
+        finally:
+            _release_chromium_profile(profile_key)
     logger.debug(f"Finished closing driver in thread {threading.get_ident()}")
 
 
@@ -1616,11 +1670,12 @@ def retire_driver(
     active_tab_handle=None,
     window=None,
     rect_callback=None,
+    force=False,
 ):
     """Queue a dead/replaced WebDriver for prompt cleanup off the caller thread."""
     if driver is None:
         return
-    job = (driver, close_tab, active_tab_handle, window, rect_callback)
+    job = (driver, close_tab, active_tab_handle, window, rect_callback, force)
     with _DRIVER_REAPER_LOCK:
         if _DRIVER_REAPER_STOPPING:
             # Register direct cleanup before shutdown can take its worker

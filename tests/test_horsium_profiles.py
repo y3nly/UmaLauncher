@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -38,10 +39,9 @@ class _FakeOptions:
 
 
 class _FakeDriver:
-    def __init__(self, service, options, fail_cdp=False):
+    def __init__(self, service, options):
         self.service = service
         self.options = options
-        self.fail_cdp = fail_cdp
         self.cdp_calls = []
         self.get_calls = []
         self.quit_calls = 0
@@ -50,8 +50,6 @@ class _FakeDriver:
         )
 
     def execute_cdp_cmd(self, cmd, params):
-        if self.fail_cdp:
-            raise RuntimeError("cdp failed")
         self.cdp_calls.append((cmd, params))
 
     def get(self, url):
@@ -139,31 +137,76 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
             self.assertNotIn(first._ul_profile_key, horsium._RESERVED_PROFILES)
             self.assertIn(second._ul_profile_key, horsium._RESERVED_PROFILES)
 
-            # Failed startup must release its reserved slot and reap any spawned process.
+            # Network.enable times out. Don't send DELETE to the frozen driver
+            # or wait on the packet thread for its processes to exit.
+            reaping = threading.Event()
+            release = threading.Event()
+
+            def slow_reap(**kwargs):
+                reaping.set()
+                release.wait(5)
+
             def failing_driver(service, options):
-                return _FakeDriver(service, options, fail_cdp=True)
+                driver = _FakeDriver(service, options)
+                created.append(driver)
+
+                def stall(cmd, params):
+                    self.assertEqual(cmd, "Network.enable")
+                    self.assertEqual(driver.command_executor.client_config.timeout, 3)
+                    raise ReadTimeoutError(None, cmd, "timed out")
+
+                driver.execute_cdp_cmd = stall
+                return driver
 
             with (
                 patch.object(horsium, "_is_port_open", return_value=False),
                 patch.object(horsium, "_get_live_chromium_profile_pids", return_value={}),
                 patch.object(horsium, "get_bundled_blocklist", return_value=[]),
-                patch.object(horsium, "_reap_driver_processes") as fail_reap,
+                patch.object(horsium, "_reap_driver_processes", side_effect=slow_reap) as fail_reap,
             ):
-                with self.assertRaises(RuntimeError):
-                    horsium.chromium_setup(
-                        service=SimpleNamespace(creation_flags=0, process=None),
-                        options_class=_FakeOptions,
-                        driver_class=failing_driver,
-                        profile=base_profile,
-                        helper_url="http://127.0.0.1:3150/training-helper",
-                        settings=settings,
-                    )
+                try:
+                    with self.assertRaises(ReadTimeoutError):
+                        horsium.chromium_setup(
+                            service=SimpleNamespace(creation_flags=0, process=None),
+                            options_class=_FakeOptions,
+                            driver_class=failing_driver,
+                            profile=base_profile,
+                            helper_url="http://127.0.0.1:3150/training-helper",
+                            settings=settings,
+                        )
+                    self.assertTrue(reaping.wait(2))
+                    self.assertEqual(created[-1].quit_calls, 0)
+                    self.assertIn(first._ul_profile_key, horsium._RESERVED_PROFILES)
+                finally:
+                    release.set()
+                    horsium.quit_all_drivers()
             fail_reap.assert_called_once()
             # p9222 should be free again after failed startup.
             self.assertNotIn(
                 horsium._normalize_profile_path(base_profile + "_p9222"),
                 horsium._RESERVED_PROFILES,
             )
+
+    def test_late_browser_is_retired_after_startup_deadline(self):
+        release = threading.Event()
+        retired = threading.Event()
+        driver = object()
+
+        def slow_setup(url, settings):
+            release.wait(5)
+            return driver
+
+        with (
+            patch.object(horsium, "WEBDRIVER_STARTUP_TIMEOUT", 0.05),
+            patch.object(horsium, "retire_driver", side_effect=lambda d, **kw: retired.set()) as retire,
+        ):
+            try:
+                with self.assertRaises(TimeoutError):
+                    horsium._start_browser(slow_setup, "about:blank", {})
+            finally:
+                release.set()
+            self.assertTrue(retired.wait(2))
+            retire.assert_called_once_with(driver, force=True)
 
     def test_clear_chromium_crash_flag_removes_corrupted_preferences(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -265,7 +308,7 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
         self.assertEqual(bw.execute_script("return {ok: true};"), {"ok": True})
         bw._retire_driver.assert_not_called()
 
-    def test_iframe_read_timeout_recovers_when_top_level_is_also_frozen(self):
+    def test_only_a_subsequent_top_level_failure_replaces_the_driver(self):
         helper_url = "http://127.0.0.1:3150/training-helper"
         bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
         bw._driver_lock = horsium.threading.RLock()
@@ -295,6 +338,8 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
 
         def fake_execute_script(script, *args):
             calls["count"] += 1
+            if "UL_GUARD_EVENT_FRAME" in script:
+                return True
             if calls["count"] == 1 and "window.from_script" in script:
                 return {"ready": True, "url": helper_url}
             raise ReadTimeoutError(None, "http://localhost/execute", "browser frozen")
@@ -302,10 +347,13 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
         driver.execute_script.side_effect = fake_execute_script
         bw.driver = driver
         bw._retire_driver = Mock(side_effect=lambda: setattr(bw, "driver", None))
-        bw.ensure_tab_open = Mock(return_value=True)
+        bw.ensure_tab_open = Mock(return_value=False)
 
-        result = bw.execute_script_in_frame("gametora-event-frame", "return 1;", timeout=1)
-        self.assertIsNone(result)
+        with self.assertRaises(horsium.FrameOperationTimeoutError):
+            bw.execute_script_in_frame("gametora-event-frame", "return 1;", timeout=1)
+        bw._retire_driver.assert_not_called()
+        bw.ensure_tab_open.assert_not_called()
+        self.assertIsNone(bw.execute_script("return 1;"))
         bw._retire_driver.assert_called_once()
         bw.ensure_tab_open.assert_called_once()
 
@@ -329,8 +377,9 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
         driver.command_executor.client_config.timeout = 10
         frozen = ReadTimeoutError(None, "http://localhost/execute", "driver frozen")
         driver.switch_to.default_content.side_effect = [None, frozen]
-        with self.assertRaises(ReadTimeoutError):
+        with self.assertRaises(horsium.FrameOperationTimeoutError):
             bw.run_frame_operation("gametora-event-frame", Mock(side_effect=frozen), timeout=1)
+        self.assertTrue(bw._frame_restore_pending)
         self.assertEqual(driver.switch_to.default_content.call_count, 2)
         self.assertEqual(driver.command_executor.client_config.timeout, 10)
 
@@ -428,6 +477,88 @@ class HorsiumProfileLifecycleTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_healthy_frame_cleanup_keeps_non_aggressive_timeout_and_propagates_dead_window(self):
+        bw = horsium.BrowserWindow.__new__(horsium.BrowserWindow)
+        bw.url = "http://127.0.0.1:3150/training-helper"
+        bw._frame_restore_pending = False
+
+        observed_cleanup_timeouts = []
+        driver = Mock()
+        driver.command_executor.client_config.timeout = 10.0
+        driver.find_element.return_value = object()
+        dc_calls = {"n": 0}
+
+        def record_default_content():
+            dc_calls["n"] += 1
+            if dc_calls["n"] == 2:
+                observed_cleanup_timeouts.append(driver.command_executor.client_config.timeout)
+
+        driver.switch_to.default_content.side_effect = record_default_content
+        driver.execute_script.return_value = True
+        bw.driver = driver
+
+        res = bw.run_frame_operation("gametora-event-frame", lambda _d: "ok", timeout=2)
+        self.assertEqual(res, "ok")
+        self.assertEqual(observed_cleanup_timeouts, [2.0])
+        self.assertEqual(driver.command_executor.client_config.timeout, 10.0)
+        self.assertFalse(bw._frame_restore_pending)
+
+        # A dead window during cleanup must propagate NoSuchWindowException instead of FrameOperationTimeoutError.
+        dead_driver = Mock()
+        dead_driver.command_executor.client_config.timeout = 10.0
+        dead_driver.find_element.return_value = object()
+        dead_driver.switch_to.default_content.side_effect = [
+            None,
+            horsium.NoSuchWindowException("window closed"),
+        ]
+        dead_driver.execute_script.return_value = True
+        bw.driver = dead_driver
+        with self.assertRaises(horsium.NoSuchWindowException):
+            bw.run_frame_operation("gametora-event-frame", lambda _d: "ok", timeout=2)
+        self.assertEqual(dead_driver.command_executor.client_config.timeout, 10.0)
+
+    def test_save_last_browser_rect_preserves_settings_and_end_training_clears_state(self):
+        cj = carrotjuicer.CarrotJuicer.__new__(carrotjuicer.CarrotJuicer)
+        settings_store = {
+            "browser_topmost": True,
+            "browser_pair": False,
+            "browser_position": [0, 0, 300, 600],
+            "skills_position": None,
+            "events_position": None,
+            "schedule_position": None,
+        }
+        cj.threader = SimpleNamespace(settings=settings_store)
+        cj.browser_topmost = False
+        cj.browser_pair = True
+        cj.last_browser_rect = None
+        cj.save_last_browser_rect()
+        self.assertTrue(settings_store["browser_topmost"])
+        self.assertFalse(settings_store["browser_pair"])
+
+        cj.open_skill_window = True
+        cj._reset_skill_window = Mock()
+        cj.training_tracker = object()
+        cj.grand_live_suggester = Mock()
+        cj.open_event_window = True
+        cj.close_active_event_drawer = Mock()
+        cj._close_transients_requested = True
+        cj.last_helper_data = {"chara_info": {"turn": 10}}
+        cj.last_data = {"chara_info": {"turn": 10}}
+        cj.skill_data = {"skills": []}
+        cj.completed_races = [101]
+        cj.extra_race_info = [{"id": 1}]
+        cj.skill_browser = None
+        cj.schedule_browser = None
+        cj.close_event_window = Mock()
+        cj.close_browser = Mock()
+
+        cj.end_training()
+        self.assertIsNone(cj.last_helper_data)
+        self.assertIsNone(cj.last_data)
+        self.assertIsNone(cj.skill_data)
+        self.assertEqual(cj.completed_races, [])
+        self.assertEqual(cj.extra_race_info, [])
 
 
 if __name__ == "__main__":

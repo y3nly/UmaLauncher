@@ -320,10 +320,10 @@ class DefaultSettings(se.NewSettings):
 
 class SettingsHandler():
     settings_file = "umasettings.json"
-    loaded_settings = DefaultSettings()
 
     def __init__(self, threader):
         self.threader = threader
+        self.loaded_settings = DefaultSettings()
 
         # Load settings on import
         if not os.path.exists(util.get_appdata(self.settings_file)) and not os.path.exists(util.get_relative(self.settings_file)):
@@ -448,10 +448,12 @@ class SettingsHandler():
         self.save_settings()
 
     def __contains__(self, key):
-        return key in self.loaded_settings
+        with _SETTINGS_SAVE_LOCK:
+            return key in self.loaded_settings
     
     def __getitem__(self, key):
-        value = getattr(self.loaded_settings, key).value
+        with _SETTINGS_SAVE_LOCK:
+            value = getattr(self.loaded_settings, key).value
         if isinstance(value, str):
             value = os.path.expandvars(value)
         return value
@@ -512,14 +514,18 @@ class SettingsHandler():
         if new_preset_list:
             logger.debug("Saving new helper table preset list.")
             selected_preset = new_preset_list.pop(0)
-            self["training_helper_table_preset"] = selected_preset.name
-            self["training_helper_table_preset_list"] = [preset.to_dict() for preset in new_preset_list]
+            with _SETTINGS_SAVE_LOCK:
+                getattr(self.loaded_settings, "training_helper_table_preset").value = selected_preset.name
+                getattr(self.loaded_settings, "training_helper_table_preset_list").value = [
+                    preset.to_dict() for preset in new_preset_list
+                ]
+                self.save_settings()
             if self.threader.carrotjuicer.helper_table:
                 self.threader.carrotjuicer.helper_table.update_presets(*self.get_helper_table_data())
-            self.save_settings()
 
     def display_preferences(self):
-        general_var = [self.loaded_settings]
+        with _SETTINGS_SAVE_LOCK:
+            general_var = [self.loaded_settings]
         
         preset_dict, selected_preset = self.get_helper_table_data()
         new_preset_list = []
@@ -537,24 +543,32 @@ class SettingsHandler():
             row_types_enum=htd.RowTypes
         )
 
-        # Update settings
-        self.loaded_settings = general_var[0]
+        # Update settings atomically in a single save pass
+        with _SETTINGS_SAVE_LOCK:
+            self.loaded_settings = general_var[0]
 
-        if new_preset_list:
-            logger.debug("Saving new helper table preset list.")
-            selected_preset = new_preset_list.pop(0)
-            self["training_helper_table_preset"] = selected_preset.name
-            self["training_helper_table_preset_list"] = [preset.to_dict() for preset in new_preset_list]
-        
-        if len(new_scenario_preset_dict) > 1:
-            logger.debug("Saving new helper table scenario preset list.")
-            self["training_helper_table_scenario_presets_enabled"] = new_scenario_preset_dict[0]
-            self["training_helper_table_scenario_presets"] = new_scenario_preset_dict[1]
-        
+            if new_preset_list:
+                logger.debug("Saving new helper table preset list.")
+                selected_preset = new_preset_list.pop(0)
+                getattr(self.loaded_settings, "training_helper_table_preset").value = selected_preset.name
+                getattr(self.loaded_settings, "training_helper_table_preset_list").value = [
+                    preset.to_dict() for preset in new_preset_list
+                ]
+
+            if len(new_scenario_preset_dict) > 1:
+                logger.debug("Saving new helper table scenario preset list.")
+                getattr(self.loaded_settings, "training_helper_table_scenario_presets_enabled").value = (
+                    new_scenario_preset_dict[0]
+                )
+                getattr(self.loaded_settings, "training_helper_table_scenario_presets").value = (
+                    new_scenario_preset_dict[1]
+                )
+
+            self.save_settings()
+
         if self.threader.carrotjuicer.helper_table:
             self.threader.carrotjuicer.helper_table.update_presets(*self.get_helper_table_data())
 
-        self.save_settings()
         self.load_settings()
         carrotjuicer = getattr(self.threader, "carrotjuicer", None)
         if carrotjuicer:

@@ -62,5 +62,17 @@ w.UL_SET_GAME_REWARDS({outcomes: fragments.outcomes.map(outcome => ({
 assert.deepEqual(fragmentIcons(), expectedSprites);
 assert.match(text(), /Choice 2\/3 · Mid/);
 assert.doesNotMatch(text(), /Pure Passion/);
-dom.window.close();
-console.log('Event source precedence passed');
+// Losing the third-party frame must not discard the game's own event data.
+const frameId = 'gametora-event-frame';
+const frame = w.document.getElementById(frameId);
+w.UL_GUARD_EVENT_FRAME(frameId, 1);
+setTimeout(() => {
+  assert.equal(frame.isConnected, false);
+  assert.equal(w.UL_GUARD_EVENT_FRAME(frameId, 0), false);
+  assert.deepEqual(fragmentIcons(), expectedSprites);
+  assert.equal(w.UL_GUARD_EVENT_FRAME(frameId, 1000), true);
+  assert.equal(w.document.getElementById(frameId), frame);
+  assert.equal(w.UL_GUARD_EVENT_FRAME(frameId, 0), true);
+  dom.window.close();
+  console.log('Event source precedence and frame isolation passed');
+}, 10);

@@ -9,6 +9,8 @@ from pathlib import Path
 import random
 import re
 import statistics
+import threading
+import time
 
 from skill_simulation import GRADES, STYLES
 
@@ -22,8 +24,28 @@ _APTITUDES = dict(distanceFit="distanceAptitude", surfaceFit="surfaceAptitude",
                   styleFit="strategyAptitude")
 
 
+_JSON_CACHE_LOCK = threading.Lock()
+_JSON_FILE_CACHE = {}
+_PROGRESS_INTERVAL_SECONDS = 0.30
+
+
 def _read(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    file_path = Path(path)
+    try:
+        st = file_path.stat()
+        key = (str(file_path.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return json.loads(file_path.read_text(encoding="utf-8"))
+    with _JSON_CACHE_LOCK:
+        cached = _JSON_FILE_CACHE.get(key)
+        if cached is not None:
+            return cached
+    parsed = json.loads(file_path.read_text(encoding="utf-8"))
+    with _JSON_CACHE_LOCK:
+        if len(_JSON_FILE_CACHE) >= 32:
+            _JSON_FILE_CACHE.clear()
+        _JSON_FILE_CACHE[key] = parsed
+    return parsed
 
 
 def _scenarios(payload, rng):
@@ -458,10 +480,22 @@ def _location_analysis(events, gains, reference):
 class Samples:
     def __init__(self):
         self.deltas = []
+        self.zero_count = 0
         self.events = []
         self.connections = []
 
+    def add_zeros(self, count):
+        if count <= 0:
+            return
+        if self.deltas:
+            self.deltas.extend([0.0] * count)
+        else:
+            self.zero_count += count
+
     def add(self, baseline, result):
+        if self.zero_count:
+            self.deltas.extend([0.0] * self.zero_count)
+            self.zero_count = 0
         start = len(self.deltas)
         for base, actual in zip(baseline, result["finishTimeRaw"], strict=True):
             self.deltas.append(actual - base)
@@ -476,6 +510,20 @@ class Samples:
 
     def summary(self, scales, threshold, reference=None, availability=None, *, preview=False,
                 baseline_ratios=None):
+        if not self.deltas and self.zero_count:
+            n = self.zero_count
+            stats = dict(mean=0.0, min=0.0, max=0.0, stdev=0.0,
+                         q1=0.0, median=0.0, q3=0.0, meanMargin95=None)
+            if not preview:
+                stats.update(binMin=-0.005, binWidth=0.01, frequencies=[n])
+            time_stats = (dict(mean=0.0) if preview else
+                          dict(mean=0.0, min=0.0, max=0.0, stdev=0.0, q1=0.0, median=0.0, q3=0.0))
+            result = dict(bashinGainedStats=stats, timeSavedStats=time_stats, effectiveRate=0.0,
+                          activationRate=0.0, connectionRate=0.0, avgConnectionTime=0)
+            if availability is not None:
+                result.update(simulatedEffectiveRate=0.0, seasonalAvailability=availability,
+                              effectiveRate=0.0)
+            return result
         n = len(self.deltas)
         gains = [-dt * scale for dt, scale in zip(self.deltas, scales[:n], strict=True)]
         stats = _stats(gains, histogram=not preview)
@@ -520,7 +568,7 @@ def _adaptive_config(payload, distance, scenario_count):
 
 
 def evaluate(process, directory, payload, skill_data_path, on_progress=None):
-    skills = _read(skill_data_path)
+    skills = dict(_read(skill_data_path))
     field = Field(Path(directory), payload, skills)
     solo_notes = _prepare_solo(skills, payload) if field.solo else {}
     candidates = {str(sid): Samples() for sid in payload["unacquiredSkillIds"]
@@ -536,6 +584,7 @@ def evaluate(process, directory, payload, skill_data_path, on_progress=None):
     threshold = payload["effectivenessThresholdSeconds"]
     streaming = bool(on_progress and payload.get("streamProgress"))
     next_update = 32
+    last_progress_at = None
     used_adaptive = False
 
     def summarize(preview, reference=None):
@@ -588,14 +637,19 @@ def evaluate(process, directory, payload, skill_data_path, on_progress=None):
             baseline.extend(times)
             for key, samples in candidates.items():
                 if key in inactive:
-                    samples.add(times, base)
+                    samples.add_zeros(len(times))
                 elif key in results:
                     samples.add(times, results[key])
             for key, samples in evaluations.items():
                 if key in benchmarks:
                     samples.add(times, benchmarks[key])
             completed = len(baseline)
-            publish = streaming and next_update <= completed < total
+            now = time.monotonic()
+            publish = (
+                streaming
+                and next_update <= completed < total
+                and (last_progress_at is None or (now - last_progress_at) >= _PROGRESS_INTERVAL_SECONDS)
+            )
             if publish:
                 sc_times = baseline[first:]
                 scales[first:] = [distance / statistics.fmean(sc_times) / 2.5] * len(sc_times)
@@ -605,6 +659,7 @@ def evaluate(process, directory, payload, skill_data_path, on_progress=None):
                          for group, rows in stats.items()}
                 on_progress(dict(type="progress", completed=completed, total=total,
                                  stats=stats, **means))
+                last_progress_at = now
                 next_update = completed + 64
         sc_times = baseline[first:]
         if not sc_times or (not adaptive and len(sc_times) != count):

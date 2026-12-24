@@ -80,6 +80,10 @@ def process_datagram(owner, datagram, chunks_left=0):
             return 0
         if owner.key is None or owner.encrypted_data in (None, b""):
             logger.warning("Ignoring message: data, key and/or IV is not set")
+            owner.key = None
+            owner.iv = None
+            owner.encrypted_data = None
+            owner._multipart_chunks = None
             return 0
         try:
             owner.handle_response(unpack(owner.encrypted_data, owner.key, owner.iv), is_json=True)
