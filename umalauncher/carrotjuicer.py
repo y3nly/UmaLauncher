@@ -158,6 +158,8 @@ class CarrotJuicer:
         self.active_helper_mode = None
         self.previous_race_program_id = None
         self.last_data = None
+        self.completed_races = []
+        self.extra_race_info = []
         self.sock = None
         self.key = None
         self.iv = None
@@ -794,10 +796,6 @@ class CarrotJuicer:
 
     def save_last_browser_rect(self):
         self._flush_window_rect("helper")
-        if self.threader.settings["browser_topmost"] != self.browser_topmost:
-            self.threader.settings["browser_topmost"] = self.browser_topmost
-        if self.threader.settings["browser_pair"] != self.browser_pair:
-            self.threader.settings["browser_pair"] = self.browser_pair
 
     def end_training(self):
         self.open_skill_window = False
@@ -810,6 +808,12 @@ class CarrotJuicer:
         self.open_event_window = False
         self.close_active_event_drawer()
         self._close_transients_requested = False
+        self.last_helper_data = None
+        self.last_data = None
+        self.completed_races = []
+        self.extra_race_info = []
+        if hasattr(self, "skill_data"):
+            self.skill_data = None
 
         skill_browser = self.skill_browser
         self.skill_browser = None
@@ -938,11 +942,14 @@ class CarrotJuicer:
         page_closed = True
         if self.get_helper_ui_mode() == self.HELPER_UI_MODERN and browser and browser.alive():
             try:
-                browser.execute_script_in_frame(
-                    self.GAMETORA_EVENT_FRAME_ID,
-                    gt_scripts.CLEAR_FOCUSED_EVENT_JS,
-                    timeout=1,
-                )
+                if getattr(browser, "gametora_frame_ready", False):
+                    browser.execute_script_in_frame(
+                        self.GAMETORA_EVENT_FRAME_ID,
+                        gt_scripts.CLEAR_FOCUSED_EVENT_JS,
+                        timeout=1,
+                    )
+            except horsium.FrameOperationTimeoutError:
+                self._pause_gametora_frame(browser)
             except Exception:
                 # Force the next event through full frame setup, which also
                 # clears any stale focus CSS before opening support selectors.
@@ -1045,7 +1052,7 @@ class CarrotJuicer:
             ):
                 return False
 
-        if not browser.alive():
+        if not browser.alive() or not getattr(browser, "gametora_frame_ready", False):
             return False
 
         def navigate_with_driver(driver):
@@ -1061,6 +1068,9 @@ class CarrotJuicer:
 
         try:
             result = browser.run_in_frame(self.GAMETORA_EVENT_FRAME_ID, navigate_with_driver)
+        except horsium.FrameOperationTimeoutError:
+            self._pause_gametora_frame(browser)
+            return False
         except Exception:
             logger.warning(
                 f"Could not navigate the GameTora event chain.\n{traceback.format_exc()}"
@@ -1092,6 +1102,16 @@ class CarrotJuicer:
         self.runtime_extensions.on_event_chain_changed(chain, generation)
         return True
 
+    def _pause_gametora_frame(self, browser):
+        if not browser:
+            return
+        browser.gametora_frame_ready = False
+        browser._gametora_frame_retry_after = time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
+        logger.warning(
+            "GameTora event frame unavailable. Skipping lookups for "
+            f"{self.GAMETORA_FRAME_RETRY_COOLDOWN:.0f}s while the Modern helper stays open."
+        )
+
     def ensure_modern_event_frame(self):
         if not self.browser:
             return False
@@ -1104,44 +1124,26 @@ class CarrotJuicer:
                     self.GAMETORA_EVENT_FRAME_ID,
                     gt_scripts.FRAME_HEALTH_CHECK_JS,
                     self.helper_url,
-                    timeout=3,
+                    timeout=2,
                 )
                 if healthy:
                     return True
                 if healthy is None:
-                    # ensure_focus already replaced or retired the stalled driver.
-                    # Don't block the new session on the same frame immediately.
-                    self.browser.gametora_frame_ready = False
-                    self.browser._gametora_frame_retry_after = (
-                        time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
-                    )
+                    self._pause_gametora_frame(self.browser)
                     return False
             except horsium.FrameOperationTimeoutError:
-                self.browser.gametora_frame_ready = False
-                self.browser._gametora_frame_retry_after = (
-                    time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
-                )
-                logger.warning(
-                    "GameTora event frame timed out; keeping the Modern helper "
-                    f"open and skipping GameTora lookups for {self.GAMETORA_FRAME_RETRY_COOLDOWN:.0f}s."
-                )
+                self._pause_gametora_frame(self.browser)
                 return False
             except Exception:
                 pass
             self.browser.gametora_frame_ready = False
         try:
-            setup_gametora_event_frame(self.browser, self.helper_url, timeout=8)
+            setup_gametora_event_frame(self.browser, self.helper_url)
             self.browser._gametora_frame_retry_after = 0.0
             return True
         except Exception:
-            self.browser.gametora_frame_ready = False
-            self.browser._gametora_frame_retry_after = (
-                time.monotonic() + self.GAMETORA_FRAME_RETRY_COOLDOWN
-            )
-            logger.warning(
-                "GameTora event frame is unavailable; the event drawer will remain hidden.\n"
-                f"{traceback.format_exc()}"
-            )
+            self._pause_gametora_frame(self.browser)
+            logger.debug(f"GameTora frame setup failed:\n{traceback.format_exc()}")
             return False
 
     def select_random_support_event(self, event_data, supports):
@@ -1334,6 +1336,9 @@ class CarrotJuicer:
                     if status_id in self.status_name_dict
                 ]
                 source_available = self.focus_event_in_gametora(event_titles, status_names)
+        except horsium.FrameOperationTimeoutError:
+            self._pause_gametora_frame(self.browser)
+            self._last_event_focus_failure = "GameTora timed out."
         except Exception:
             logger.warning(
                 "Could not focus the GameTora event; leaving the event drawer hidden.\n"
@@ -2180,16 +2185,22 @@ class CarrotJuicer:
         self.sync_schedule_window()
 
     def set_browser_topmost(self, is_topmost):
-        self.browser_topmost = is_topmost
-        logger.debug(f"Setting browser topmost to {is_topmost}")
+        enabled = bool(is_topmost)
+        self.browser_topmost = enabled
+        logger.debug(f"Setting browser topmost to {enabled}")
         if self.browser:
-            self.browser.set_topmost(is_topmost)
+            self.browser.set_topmost(enabled)
+        elif self.threader.settings["browser_topmost"] != enabled:
+            self.threader.settings["browser_topmost"] = enabled
 
     def set_browser_pair(self, is_paired):
-        self.browser_pair = is_paired
-        logger.debug(f"Setting browser pairing to {is_paired}")
+        enabled = bool(is_paired)
+        self.browser_pair = enabled
+        logger.debug(f"Setting browser pairing to {enabled}")
         if self.browser:
-            self.browser.set_pair(is_paired)
+            self.browser.set_pair(enabled)
+        elif self.threader.settings["browser_pair"] != enabled:
+            self.threader.settings["browser_pair"] = enabled
 
     def set_gm_insight_tree_open(self, is_open):
         enabled = bool(is_open)
@@ -2410,20 +2421,20 @@ class CarrotJuicer:
             next_health_check = next_maintenance
 
             while not self.should_stop:
-                now = time.monotonic()
-                if now >= next_health_check:
-                    self._poll_browser_health()
-                    next_health_check += health_interval
-                    if next_health_check <= now:
-                        next_health_check = now + health_interval
-
-                if now >= next_maintenance:
-                    self._maintain_windows()
-                    next_maintenance += maintenance_interval
-                    if next_maintenance <= now:
-                        next_maintenance = now + maintenance_interval
-
                 try:
+                    now = time.monotonic()
+                    if now >= next_health_check:
+                        self._poll_browser_health()
+                        next_health_check += health_interval
+                        if next_health_check <= now:
+                            next_health_check = now + health_interval
+
+                    if now >= next_maintenance:
+                        self._maintain_windows()
+                        next_maintenance += maintenance_interval
+                        if next_maintenance <= now:
+                            next_maintenance = now + maintenance_interval
+
                     select_timeout = max(
                         0.0,
                         min(next_maintenance, next_health_check) - time.monotonic(),
@@ -2440,13 +2451,15 @@ class CarrotJuicer:
                             break
                         if not select.select([self.sock], [], [], 0)[0]:
                             break
+                except NoSuchWindowException:
+                    logger.debug("Ignored stale browser window in CarrotBlender loop")
                 except OSError as exc:
                     if not self.should_stop:
                         logger.error(
                             f"CarrotBlender socket interrupted: {exc}\n{traceback.format_exc()}"
                         )
         except NoSuchWindowException:
-            pass
+            logger.debug("CarrotBlender loop interrupted by closed browser window")
 
         self.end_training()
         self._stop_skill_simulation_worker()
@@ -2463,11 +2476,13 @@ class CarrotJuicer:
                 logger.debug("CarrotBlender socket was already closed")
 
 
-def setup_gametora_event_frame(browser, gametora_url, timeout=8):
+def setup_gametora_event_frame(browser, gametora_url, timeout=6):
     def configure_driver(driver):
-        document_deadline = time.monotonic() + timeout
+        # Start polling once inside the frame. The helper's independent timer
+        # also covers switching frames and can interrupt a blocked script.
+        deadline = time.monotonic() + max(0.1, timeout - 0.5)
         document_ready = False
-        while time.monotonic() < document_deadline:
+        while time.monotonic() < deadline:
             try:
                 document_ready = driver.execute_script(
                     gt_scripts.FRAME_DOCUMENT_READY_JS,
@@ -2475,7 +2490,7 @@ def setup_gametora_event_frame(browser, gametora_url, timeout=8):
                 )
                 if document_ready:
                     break
-            except horsium.ReadTimeoutError:
+            except (horsium.ReadTimeoutError, horsium.TimeoutException):
                 raise
             except Exception:
                 pass
@@ -2483,21 +2498,20 @@ def setup_gametora_event_frame(browser, gametora_url, timeout=8):
         if not document_ready:
             raise TimeoutError("GameTora event frame did not finish loading")
 
-        driver.execute_script(gt_scripts.CLEAR_FOCUSED_EVENT_JS)
-        gametora_dark_mode(driver)
-
-        viewer_deadline = time.monotonic() + timeout
-        configured = False
-        while time.monotonic() < viewer_deadline:
-            configured = driver.execute_script(gt_scripts.FRAME_CONFIGURE_VIEWER_JS)
-            if configured:
-                break
+        # Batch setup so a slow driver doesn't need six separate round trips.
+        configured = driver.execute_script(
+            gt_scripts.CLEAR_FOCUSED_EVENT_JS
+            + gt_scripts.DARK_MODE_JS
+            + gt_scripts.COOKIE_BANNER_HIDER_JS
+            + gt_scripts.AD_BANNER_HIDER_JS
+            + gt_scripts.FRAME_CONFIGURE_VIEWER_JS,
+            True,  # isTrainingHelper for AD_BANNER_HIDER_JS
+        )
+        while not configured:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("GameTora event viewer options did not become ready")
             time.sleep(0.1)
-        if not configured:
-            raise TimeoutError("GameTora event viewer options did not become ready")
-
-        gametora_remove_cookies_banner(driver)
-        gametora_close_ad_banner(driver, is_training_helper=True)
+            configured = driver.execute_script(gt_scripts.FRAME_CONFIGURE_VIEWER_JS)
         return True
 
     browser.gametora_frame_ready = False
@@ -2534,6 +2548,7 @@ def setup_modern_helper_page(browser, gametora_url):
     if extensions:
         extensions.configure_modern_page(browser)
     browser.gametora_frame_ready = False
+    browser._gametora_frame_retry_after = 0.0
 
 
 def setup_event_window(browser: horsium.BrowserWindow, timeout=8):

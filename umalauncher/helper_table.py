@@ -446,13 +446,19 @@ def _build_scheduled_races(data):
     for race_data in reserved_races[0].get("race_array") or ():
         program_data = mdb.get_program_id_data(race_data["program_id"])
         if not program_data:
-            util.show_warning_box(f"Could not get program data for program_id {race_data['program_id']}")
+            util.show_warning_box(
+                "Unknown scheduled race",
+                f"Could not get program data for program_id {race_data['program_id']}",
+            )
             continue
 
         if program_data["base_program_id"] != 0:
             program_data = mdb.get_program_id_data(program_data["base_program_id"])
         if not program_data:
-            util.show_warning_box(f"Could not get program data for program_id {race_data['program_id']}")
+            util.show_warning_box(
+                "Unknown scheduled race",
+                f"Could not get program data for program_id {race_data['program_id']}",
+            )
             continue
 
         s_turn = (

@@ -2700,6 +2700,9 @@
 
         state.configured = Boolean(configuredUrl);
         state.eventSourceAvailable = false;
+        clearTimeout(eventFrameTimer);
+        clearTimeout(eventFrameReattachTimer);
+        if (!eventFrame.isConnected) fallback.before(eventFrame);
         if (configuredUrl) {
           eventFrame.src = configuredUrl;
         } else {
@@ -2712,6 +2715,34 @@
 
       window.UL_SET_THEME = function UL_SET_THEME(theme = {}) {
         return applyHelperTheme(theme);
+      };
+
+      // ChromeDriver serializes commands. If it is stuck in GameTora, only the
+      // local page can still detach that frame and release the pending command.
+      let eventFrameTimer = null;
+      let eventFrameReattachTimer = null;
+      window.UL_GUARD_EVENT_FRAME = function UL_GUARD_EVENT_FRAME(id, timeoutMs) {
+        if (id !== eventFrame.id) return null;
+        clearTimeout(eventFrameTimer);
+        if (timeoutMs > 0) {
+          clearTimeout(eventFrameReattachTimer);
+          if (!eventFrame.isConnected) fallback.before(eventFrame);
+          eventFrameTimer = setTimeout(() => {
+            eventFrame.remove();
+            // Quietly reattach after ChromeDriver unblocks so GameTora can
+            // preload during the retry cooldown instead of cold-loading inside
+            // the next event's short lookup budget.
+            if (state.configured) {
+              clearTimeout(eventFrameReattachTimer);
+              eventFrameReattachTimer = setTimeout(() => {
+                if (state.configured && !eventFrame.isConnected) {
+                  fallback.before(eventFrame);
+                }
+              }, 2000);
+            }
+          }, timeoutMs);
+        }
+        return eventFrame.isConnected;
       };
 
       window.UL_SET_GAMETORA_LAYOUT_ACTIVE = function UL_SET_GAMETORA_LAYOUT_ACTIVE(

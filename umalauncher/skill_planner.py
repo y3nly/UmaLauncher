@@ -446,6 +446,14 @@ class PreparationWorker:
             if not self.thread.is_alive():
                 self.thread.start()
             self.revision += 1
+            self.context_id = None
+            self.plan_version = -1
+            if self.plan_pending:
+                self.plan_pending[1].set_result(None)
+                self.plan_pending = None
+            if self.plan_reply and not self.plan_reply.done():
+                self.plan_reply.set_result(None)
+            self.plan_reply = None
             if self.active_cancel:
                 self.active_cancel.set()
             self.pending = (self.revision, request)

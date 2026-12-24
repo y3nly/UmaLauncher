@@ -40,10 +40,23 @@ def show_widget(widget, *args, **kwargs):
         new_widget = widget(APPLICATION, *args, **kwargs)
         if hasattr(new_widget, "exec_"):
             new_widget.exec_()
-        
-        # Wait for widget to close
-        while new_widget.isVisible():
-            qtw.QApplication.processEvents()
+            return
+
+        # Wait for non-modal widget to close without busy-spinning a CPU core.
+        if new_widget.isVisible():
+            loop = qtc.QEventLoop()
+
+            class _CloseWaitFilter(qtc.QObject):
+                def eventFilter(self, obj, event):
+                    if event.type() in (qtc.QEvent.Close, qtc.QEvent.Hide):
+                        loop.quit()
+                    return False
+
+            wait_filter = _CloseWaitFilter(new_widget)
+            new_widget.installEventFilter(wait_filter)
+            new_widget.destroyed.connect(loop.quit)
+            loop.exec_()
+            new_widget.removeEventFilter(wait_filter)
         return
 
     CURRENTLY_RUNNING = True
@@ -306,7 +319,7 @@ class UmaPresetMenu(UmaMainDialog):
 
 
     def closeEvent(self, event):
-        self.close()
+        event.accept()
 
     @qtc.pyqtSlot()
     def on_close(self):
@@ -618,12 +631,13 @@ class UmaSettingsDialog(UmaMainDialog):
     def load_settings(self):
         # Empty the verticalLayout.
         for i in reversed(range(self.verticalLayout.count())):
-            widget = self.verticalLayout.itemAt(i).widget()
+            item = self.verticalLayout.takeAt(i)
+            widget = item.widget() if item else None
             if widget:
                 widget.setParent(None)
-            else:
-                self.verticalLayout.removeItem(self.verticalLayout.itemAt(i))
+                widget.deleteLater()
 
+        self.setting_elements = {}
         self.setting_group_boxes = {}
         self.setting_input_widgets = {}
 
@@ -691,7 +705,7 @@ class UmaSettingsDialog(UmaMainDialog):
             logger.debug(f"Resetting {setting_key} to {setting.value}")
             getattr(self.settings_var[0], setting_key).value = setting.value
 
-        self.settings_elements = {}
+        self.setting_elements = {}
         self.load_settings()
     
     def save_settings(self):
@@ -1383,7 +1397,7 @@ class UmaErrorPopup(qtw.QMessageBox):
         # Run this on a thread so the UI doesn't block
         def do_error_request(webhook_url, embed_payload):
             try:
-                resp = requests.post(webhook_url, json=embed_payload)
+                resp = requests.post(webhook_url, json=embed_payload, timeout=10)
                 resp.raise_for_status()
                 logger.info(f"Uploaded error report.")
                 util.show_info_box( "Success", "Error report successfully uploaded." )
@@ -1416,7 +1430,7 @@ class UmaErrorPopup(qtw.QMessageBox):
             ]
         }
 
-        thread = threading.Thread(target=do_error_request, args=(DISCORD_WEBHOOK_URL, payload))
+        thread = threading.Thread(target=do_error_request, args=(DISCORD_WEBHOOK_URL, payload), daemon=True)
         thread.start()
 
 

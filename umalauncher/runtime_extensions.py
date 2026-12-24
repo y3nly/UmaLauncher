@@ -22,6 +22,7 @@ class RuntimeExtensions:
             self.reward_formatter.character_name_dict = mdb.get_chara_name_dict()
             self.reward_formatter.skill_name_dict = mdb.get_skill_name_dict()
             self.reward_formatter.support_name_dict = mdb.get_support_name_dict()
+            self.reward_formatter.status_name_dict = mdb.get_status_name_dict()
         except Exception:
             # Missing name data must not prevent the catalog fallback.
             logger.opt(exception=True).debug("Could not refresh reward formatter name dictionaries")
