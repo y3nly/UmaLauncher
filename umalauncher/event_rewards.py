@@ -119,6 +119,14 @@ _REWARD_TONES = {
 }
 
 
+assert set(EVENT_CHOICE_REWARD_META) == set(_REWARD_KINDS), (
+    "EVENT_CHOICE_REWARD_META and _REWARD_KINDS must define the exact same display_id keys"
+)
+assert set(_REWARD_TONES).issubset(EVENT_CHOICE_REWARD_META), (
+    "_REWARD_TONES contains unknown display_id keys"
+)
+
+
 class RewardFormatter:
     def __init__(self, owner):
         self.status_name_dict = getattr(owner, "status_name_dict", {})
@@ -187,7 +195,7 @@ class RewardFormatter:
             reward_part = {
                 "kind": _reward_kind(display_id),
                 "tone": _REWARD_TONES.get(display_id, "neutral"),
-                "text": self._format_event_choice_reward_text(metadata, values),
+                "text": self._format_event_choice_reward_text(metadata, values, display_id=display_id),
             }
             if display_id in (9, 37, 40) and effect_value_0 in owned_statuses:
                 reward_part["owned"] = True
@@ -205,17 +213,17 @@ class RewardFormatter:
     # Preserve internal name for callers/subclasses that referenced it.
     _format_reward_part = format_reward_part
 
-    def _format_event_choice_reward_text(self, metadata, values):
+    def _format_event_choice_reward_text(self, metadata, values, display_id=None):
         if isinstance(metadata, str):
-            return metadata
+            return _clean_template_text(metadata)
 
         template, display_type, value_types = metadata
 
         if display_type == DISPLAY_TYPE_SKILL:
             skill_name = self._format_effect_value(EFFECT_VALUE_TYPE_SKILL, values[0])
-            if values[1]:
-                return f"{skill_name} hint level +{values[1]}"
-            return f"Gain {skill_name}"
+            if display_id == 6 or (display_id is None and values[1]):
+                return _clean_template_text(f"{skill_name} hint level +{values[1]}")
+            return _clean_template_text(f"Gain {skill_name}")
 
         args = [
             self._format_effect_value(value_type, value)

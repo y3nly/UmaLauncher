@@ -1472,7 +1472,7 @@ class CarrotJuicer:
                         known_ids.add(pid)
             else:
                 skill_id = mdb.determine_skill_id_from_group_id(
-                    skill_tip["group_id"], tip_rarity, known_ids.copy()
+                    skill_tip["group_id"], tip_rarity, known_ids
                 )
                 if skill_id is None:
                     continue

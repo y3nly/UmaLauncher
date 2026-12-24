@@ -98,14 +98,41 @@ def purchase_order(option: Mapping, required_order: Mapping) -> tuple:
             -value, int(option["skill_id"]))
 
 
+def _unpack_choices(chain):
+    items = []
+    cur = chain
+    while cur is not None:
+        prev, option = cur
+        items.append(option)
+        cur = prev
+    items.reverse()
+    return tuple(items)
+
+
 def _skill_ids(choices):
-    return tuple(int(option["skill_id"]) for option in choices)
+    if isinstance(choices, tuple) and (not choices or isinstance(choices[0], Mapping)):
+        return tuple(int(option["skill_id"]) for option in choices)
+    return tuple(int(option["skill_id"]) for option in _unpack_choices(choices))
 
 
 def _prune_states(candidates, check_cancelled):
     """Discard plans dominated by a cheaper plan with enough rating and priority."""
+    unique_ratings = {key[1] for key in candidates}
+    if len(unique_ratings) <= 1:
+        kept = {}
+        best_priority = None
+        for index, key in enumerate(sorted(candidates, key=lambda k: k[0])):
+            if index % 256 == 0:
+                check_cancelled()
+            state = candidates[key]
+            if best_priority is not None and best_priority >= state.priority:
+                continue
+            kept[key] = state
+            best_priority = state.priority
+        return kept
+
     ratings = {rating: index + 1 for index, rating in enumerate(
-        sorted({key[1] for key in candidates}, reverse=True)
+        sorted(unique_ratings, reverse=True)
     )}
     # Prefix maxima over descending ratings avoid a quadratic comparison.
     frontier = [None] * (len(ratings) + 1)
@@ -164,8 +191,14 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
         for index in range(len(groups) - 1, -1, -1):
             check_cancelled()
             following = bounds[index + 1]
-            bound = [-10**9] * (max_capacity + 1)
-            for option in groups[index]:
+            group = groups[index]
+            if group and group[0] is None:
+                bound = following.copy()
+                options_iter = group[1:]
+            else:
+                bound = [-10**9] * (max_capacity + 1)
+                options_iter = group
+            for option in options_iter:
                 cost, gain = (option["cost"], option["gain"]) if option else (0, 0)
                 for capacity in range(cost, max_capacity + 1):
                     candidate = gain + following[capacity - cost]
@@ -198,7 +231,7 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
     require_ss = ss_without_exceptions or ss_exception
 
     def optimize(enforce_ss):
-        states = {(0, 0): _State(Priority(), (), 0)}
+        states = {(0, 0): _State(Priority(), None, 0)}
         for index, options in enumerate(groups):
             check_cancelled()
             if not states:
@@ -244,7 +277,7 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
                             sp[8] + priority[8],
                             sp[9] + priority[9],
                         )
-                        picked = state.choices + (option,)
+                        picked = (state.choices, option)
                     key = (total, min(needed_gain, gain) if enforce_ss else 0)
                     existing = candidates.get(key)
                     if (existing is None or combined > existing.priority
@@ -258,11 +291,12 @@ def optimize_purchases(option_groups, budget, required, needed_gain, *,
         ]
         if not eligible:
             return (0, 0), _State(Priority(), (), 0)
-        return max(
+        best_key, best_state = max(
             eligible,
             key=lambda item: (item[1].priority, -item[0][0],
                               tuple(-sid for sid in _skill_ids(item[1].choices))),
         )
+        return best_key, _State(best_state.priority, _unpack_choices(best_state.choices), best_state.gain)
 
     (spent, _rating), state = optimize(False)
     if require_ss and state.gain < needed_gain:

@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "umalauncher"))
 import carrot_protocol
 import carrotjuicer
 import event_rewards
+import grand_live
 import helper_table
 import helper_table_defaults
 import horsium
@@ -69,11 +70,41 @@ class EventRewardsRegressionTests(unittest.TestCase):
         self.assertIsNone(event_rewards._safe_int(False))
         self.assertEqual(event_rewards._safe_int("42"), 42)
 
+    def test_display_id_6_and_7_distinguish_hint_from_gain_and_clean_text(self):
+        formatter = event_rewards.RewardFormatter(
+            SimpleNamespace(skill_name_dict={200011: "<color=#ff0>Corner Recovery</color>"})
+        )
+        context = {
+            "event_contents_info": {
+                "choice_array": [{"gain_select_id_index": 1}]
+            }
+        }
+        data = {
+            "choice_reward_array": [
+                {
+                    "select_index": 1,
+                    "gain_param_array": [
+                        {"display_id": 6, "effect_value_0": 200011, "effect_value_1": 0},
+                        {"display_id": 7, "effect_value_0": 200011, "effect_value_1": 1},
+                    ],
+                }
+            ]
+        }
+        result = formatter.format_event(data, context)
+        texts = [line["text"] for line in result["outcomes"][0]["lines"]]
+        self.assertEqual(
+            texts,
+            [
+                "Corner Recovery hint level +0",
+                "Gain Corner Recovery",
+            ],
+        )
+
 
 class MdbRegressionTests(unittest.TestCase):
     def test_connection_context_manager_does_not_swallow_exceptions(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / "tiny.mdb"
+            db_path = Path(tmp) / "tiny #1.mdb"
             conn = sqlite3.connect(db_path)
             conn.execute("CREATE TABLE t (x INTEGER)")
             conn.commit()
@@ -89,6 +120,41 @@ class MdbRegressionTests(unittest.TestCase):
                 self.assertIsNone(ctx.conn)
                 with self.assertRaises(sqlite3.ProgrammingError):
                     opened_conn.execute("SELECT 1")
+
+    def test_get_event_titles_caches_and_resets_and_skill_group_does_not_mutate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "events.mdb"
+            conn = sqlite3.connect(db_path)
+            conn.executescript(
+                """
+                CREATE TABLE text_data (category INTEGER, [index] INTEGER, text TEXT);
+                CREATE TABLE single_mode_story_data (short_story_id INTEGER, story_id INTEGER);
+                INSERT INTO text_data VALUES (181, 801001001, 'Line1\\nLine2');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            with patch.object(mdb, "DB_PATH", str(db_path)):
+                mdb._reset_lazy_caches()
+                first = mdb.get_event_titles(801001001, 100101)
+                self.assertEqual(first, ["Line1 Line2"])
+                first.append("mutated")
+                with patch.object(mdb, "Connection", side_effect=AssertionError("expected cache hit")):
+                    second = mdb.get_event_titles(801001001, 100101)
+                self.assertEqual(second, ["Line1 Line2"])
+                mdb._reset_lazy_caches()
+                self.assertEqual(mdb._EVENT_TITLES_CACHE, {})
+
+        rows = [(1, 200011, 1), (2, 200012, 1)]
+        owned = {200011}
+        with (
+            patch.object(mdb, "_refresh_query_catalogs", return_value=None),
+            patch.dict(mdb._SKILLS_BY_GROUP_RARITY, {(20001, 1): rows}, clear=False),
+        ):
+            picked = mdb.determine_skill_id_from_group_id(20001, 1, owned)
+        self.assertEqual(picked, 200012)
+        self.assertEqual(owned, {200011})
 
 
 class HelperRowRegressionTests(unittest.TestCase):
@@ -209,6 +275,81 @@ class SkillAndRatingRegressionTests(unittest.TestCase):
         self.assertTrue(
             skill_activation.skill_can_activate(row, conditions, "pace", chara, domains=domains)
         )
+
+    def test_race_conditions_omits_weather_and_ground_for_condition_distribution(self):
+        base_cm = {
+            "season": 1,
+            "weather": 1,
+            "meta": {"groundCondition": "GOOD"},
+        }
+        course = {
+            "raceTrackId": 10006,
+            "turn": 1,
+            "surface": 1,
+            "distanceType": 3,
+            "distance": 2400,
+        }
+        fixed = skill_activation.race_conditions(base_cm, course)
+        self.assertEqual(fixed["weather"], 1)
+        self.assertEqual(fixed["ground_condition"], 1)
+
+        variable = skill_activation.race_conditions(
+            dict(base_cm, conditionDistribution=[{"weather": 1, "groundCondition": "GOOD", "weight": 0.5}]),
+            course,
+        )
+        self.assertNotIn("weather", variable)
+        self.assertNotIn("ground_condition", variable)
+
+    def test_optimizer_cons_cell_history_and_ss_pruning(self):
+        groups = {
+            20001: [
+                {"skill_id": 200011, "group_id": 20001, "cost": 100, "gain": 120, "rate": 1, "cm_value": 2.0, "tier": "high"},
+                {"skill_id": 200012, "group_id": 20001, "cost": 220, "gain": 250, "rate": 2, "cm_value": 3.0, "tier": "high"},
+            ],
+            20002: [
+                {"skill_id": 200021, "group_id": 20002, "cost": 110, "gain": 260, "rate": 1, "cm_value": 0.4, "tier": "rating fallback"},
+            ],
+        }
+        no_ss = optimizer.optimize_purchases(groups, budget=250, required={}, needed_gain=0)
+        self.assertEqual([c["skill_id"] for c in no_ss.choices], [200012])
+
+        with_ss = optimizer.optimize_purchases(groups, budget=250, required={}, needed_gain=350)
+        self.assertEqual([c["skill_id"] for c in with_ss.choices], [200011, 200021])
+        self.assertEqual(with_ss.rating_gain, 380)
+
+    def test_grand_live_rollout_does_not_mutate_shared_costs_or_reserves(self):
+        costs = {
+            40001: (10, 0, 0, 0, 0),
+            40002: (10, 0, 0, 0, 0),
+            11001: (5, 0, 0, 0, 0),
+        }
+        kinds = {40001: 4, 40002: 4, 11001: 1}
+        lessons = [((), (), 0) for _ in range(5)]
+        base_song_costs = {40001: costs[40001], 40002: costs[40002]}
+        reserves = {40001: costs[40001]}
+        grand_live.rollout(
+            40001,
+            (25, 0, 0, 0, 0),
+            (40001, 40002),
+            reserves,
+            0,
+            0,
+            False,
+            True,
+            1,
+            0,
+            costs,
+            kinds,
+            lessons,
+            {},
+            None,
+            1,
+            0,
+            base_song_costs=base_song_costs,
+            base_demand=(20, 0, 0, 0, 0),
+        )
+        self.assertEqual(set(base_song_costs), {40001, 40002})
+        self.assertEqual(set(reserves), {40001})
 
     def test_optimizer_handles_infeasible_required_floor_and_zero_cost_order(self):
         opt = {

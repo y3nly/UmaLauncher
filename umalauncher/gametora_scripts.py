@@ -733,8 +733,11 @@ EVENTS_WINDOW_SEARCH_JS = """
         document.head.appendChild(style);
     }
 
+    let textCache = new WeakMap();
     const collectText = node => {
         if (!node) return "";
+        const cached = textCache.get(node);
+        if (cached !== undefined) return cached;
         const values = [node.textContent || ""];
         node.querySelectorAll?.(
             "[aria-label], [title], img[alt]"
@@ -745,7 +748,9 @@ EVENTS_WINDOW_SEARCH_JS = """
                 element.getAttribute("alt") || ""
             );
         });
-        return normalize(values.join(" "));
+        const text = normalize(values.join(" "));
+        textCache.set(node, text);
+        return text;
     };
 
     const setText = (element, text) => {
@@ -801,7 +806,7 @@ EVENTS_WINDOW_SEARCH_JS = """
             input.value = window.UL_EVENT_SEARCH_QUERY;
             input.addEventListener("input", () => {
                 window.UL_EVENT_SEARCH_QUERY = input.value;
-                window.UL_APPLY_EVENT_SEARCH?.();
+                queueApply();
             });
 
             const count = document.createElement("output");
@@ -872,7 +877,7 @@ EVENTS_WINDOW_SEARCH_JS = """
     const eventEntries = source => {
         const stableEntries = stableEventMarkers(source)
             .map(marker => eventEntryForMarker(marker, source))
-            .filter(Boolean);
+            .filter(validEventEntry);
         const structuralEntries = [];
         // GameTora's expanded layout keeps the source header as
         // the first child. Each following category list is a
@@ -888,7 +893,7 @@ EVENTS_WINDOW_SEARCH_JS = """
         return Array.from(new Set([
             ...stableEntries,
             ...structuralEntries
-        ])).filter(validEventEntry);
+        ]));
     };
 
     const categoryContext = (entry, source) => {
@@ -910,6 +915,7 @@ EVENTS_WINDOW_SEARCH_JS = """
         if (!mounted) return false;
 
         const {viewer, toolbar} = mounted;
+        attachObserver(viewer);
         const count = toolbar.querySelector(
             "#ul-event-search-count"
         );
@@ -1099,15 +1105,33 @@ EVENTS_WINDOW_SEARCH_JS = """
         window.UL_EVENT_SEARCH_KEY_HANDLER,
         true
     );
-    window.UL_EVENT_SEARCH_OBSERVER = new MutationObserver(
-        queueApply
-    );
-    const viewer = document.getElementById("viewer-box-main");
-    window.UL_EVENT_SEARCH_OBSERVER.observe(
-        viewer?.parentElement
+    window.UL_EVENT_SEARCH_OBSERVER = new MutationObserver(records => {
+        const toolbar = document.getElementById("ul-event-search-toolbar");
+        if (
+            toolbar
+            && records.every(
+                record => toolbar.contains(record.target)
+            )
+        ) {
+            return;
+        }
+        textCache = new WeakMap();
+        queueApply();
+    });
+    let observedTarget = null;
+    const attachObserver = target => {
+        if (!target || observedTarget === target) return;
+        window.UL_EVENT_SEARCH_OBSERVER.disconnect();
+        window.UL_EVENT_SEARCH_OBSERVER.observe(
+            target,
+            {childList: true, subtree: true, characterData: true}
+        );
+        observedTarget = target;
+    };
+    attachObserver(
+        document.getElementById("viewer-box-main")
             || document.getElementById("__next")
-            || document.body,
-        {childList: true, subtree: true, characterData: true}
+            || document.body
     );
     window.UL_QUEUE_EVENT_SEARCH = queueApply;
     window.UL_APPLY_EVENT_SEARCH();

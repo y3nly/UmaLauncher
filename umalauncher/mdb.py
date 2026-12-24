@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import sqlite3
 import threading
 import traceback
@@ -48,6 +49,7 @@ _COOKING_SUCCESS_ODDS_CACHE = None
 _COOKING_POWER_DATA_CACHE = None
 _COOKING_VEG_MAX_CACHE = None
 _SUPPORT_CARD_RACE_BONUS_CACHE = None
+_EVENT_TITLES_CACHE = {}
 
 _RACE_BONUS_LIMIT_LEVELS = (0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50)
 _SUPPORT_BASE_LEVELS = {1: 20, 2: 25, 3: 30}
@@ -55,33 +57,40 @@ _SUPPORT_BASE_LEVELS = {1: 20, 2: 25, 3: 30}
 
 def get_db_path():
     global DB_PATH
-    if DB_PATH:
-        return DB_PATH
-    DB_PATH = os.path.expandvars("%userprofile%\\AppData\\LocalLow\\Cygames\\Umamusume\\master\\master.mdb")
+    with _MDB_CACHE_LOCK:
+        if DB_PATH:
+            return DB_PATH
+
+    candidate = os.path.expandvars("%userprofile%\\AppData\\LocalLow\\Cygames\\Umamusume\\master\\master.mdb")
     # New installs have the files in the game directory
-    if not os.path.exists(DB_PATH):
-        logger.debug(f"Could not find mdb at path: {DB_PATH}, trying game install directory")
+    if not os.path.exists(candidate):
+        logger.debug(f"Could not find mdb at path: {candidate}, trying game install directory")
         game_install_path = util.get_game_folder()
         if game_install_path is None:
             logger.error("Could not find game install path")
             util.show_error_box_no_report(
                 "Error",
-                f"Could not find the game database file at path: {DB_PATH}, and could not find game install directory. Ensure you have the game installed. <br>Uma Launcher will now close.",
+                f"Could not find the game database file at path: {candidate}, and could not find game install directory. Ensure you have the game installed. <br>Uma Launcher will now close.",
             )
             if gui.THREADER:
                 gui.THREADER.stop()
-            return DB_PATH
-        DB_PATH = os.path.join(game_install_path, "UmamusumePrettyDerby_Data\\Persistent\\master\\master.mdb")
-        if not os.path.exists(DB_PATH):
-            logger.error(f"Could not find mdb at game install path: {DB_PATH}")
+            return candidate
+        candidate = os.path.join(game_install_path, "UmamusumePrettyDerby_Data\\Persistent\\master\\master.mdb")
+        if not os.path.exists(candidate):
+            logger.error(f"Could not find mdb at game install path: {candidate}")
             util.show_error_box_no_report(
                 "Error",
                 "Could not find the game database file.<br>Make sure the game is installed. If the game is updating, try restarting Uma Launcher after the update finishes.<br>Uma Launcher will now close.",
             )
             if gui.THREADER:
                 gui.THREADER.stop()
-    logger.debug(f"Using mdb path: {DB_PATH}")
-    return DB_PATH
+            return candidate
+
+    with _MDB_CACHE_LOCK:
+        if not DB_PATH:
+            DB_PATH = candidate
+            logger.debug(f"Using mdb path: {DB_PATH}")
+        return DB_PATH
 
 
 def _get_db_fingerprint():
@@ -98,7 +107,8 @@ class Connection:
             db_path = get_db_path()
             if db_path is None:
                 raise sqlite3.OperationalError("Database path could not be determined.")
-            self.conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db_uri = Path(os.path.abspath(db_path)).as_uri()
+            self.conn = sqlite3.connect(f"{db_uri}?mode=ro", uri=True)
         except sqlite3.OperationalError:
             util.show_error_box_no_report(
                 "Connection Error",
@@ -389,6 +399,7 @@ def _reset_lazy_caches():
     _COOKING_POWER_DATA_CACHE = None
     _COOKING_VEG_MAX_CACHE = None
     _SUPPORT_CARD_RACE_BONUS_CACHE = None
+    _EVENT_TITLES_CACHE.clear()
 
 
 GL_SQUARE_DICT = {}
@@ -607,12 +618,18 @@ def convert_short_story_id(story_id):
 
 
 def get_event_titles(story_id, card_id):
+    cache_key = (story_id, card_id)
+    with _MDB_CACHE_LOCK:
+        cached = _EVENT_TITLES_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached)
+
     with Connection() as (_, cursor):
-        story_id = _convert_short_story_id(cursor, story_id)
-        if str(story_id).startswith("40"):
-            event_titles = _get_event_titles_special(cursor, story_id, card_id)
+        resolved_story_id = _convert_short_story_id(cursor, story_id)
+        if str(resolved_story_id).startswith("40"):
+            event_titles = _get_event_titles_special(cursor, resolved_story_id, card_id)
         else:
-            event_titles = _get_event_titles_default(cursor, story_id)
+            event_titles = _get_event_titles_default(cursor, resolved_story_id)
 
     event_titles = [
         event_title.replace("\\n", " ")
@@ -622,7 +639,12 @@ def get_event_titles(story_id, card_id):
 
     if not event_titles:
         event_titles = ["NO EVENT TITLE"]
-        logger.warning(f"Event title not found for story_id: {story_id}")
+        logger.warning(f"Event title not found for story_id: {resolved_story_id}")
+    else:
+        with _MDB_CACHE_LOCK:
+            if len(_EVENT_TITLES_CACHE) >= 2048:
+                _EVENT_TITLES_CACHE.clear()
+            _EVENT_TITLES_CACHE[cache_key] = tuple(event_titles)
 
     return event_titles
 
@@ -882,7 +904,6 @@ def determine_skill_id_from_group_id(group_id, rarity, skills_id_list):
 
     skill_id = None
     skill_category = None
-    is_set = isinstance(skills_id_list, set)
 
     for _, row_skill_id, row_skill_category in rows:
         skill_id = row_skill_id
@@ -890,10 +911,6 @@ def determine_skill_id_from_group_id(group_id, rarity, skills_id_list):
 
         if skill_id not in skills_id_list:
             break
-        if is_set:
-            skills_id_list.discard(skill_id)
-        else:
-            skills_id_list.remove(skill_id)
 
     # Uniques
     if skill_id is not None and skill_category == 5 and 100000 <= skill_id < 300000:

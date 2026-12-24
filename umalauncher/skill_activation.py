@@ -58,12 +58,13 @@ def race_conditions(
         # Match the simulator's trackDetail.isDirtGrade venue rule.
         "is_dirtgrade": int(track_id in _DIRT_GRADE_TRACK_IDS),
     }
-    if cm.get("weather") in (1, 2, 3, 4):
-        conditions["weather"] = cm["weather"]
-    ground = cm.get("meta", {}).get("groundCondition", cm.get("ground_condition"))
-    ground_id = _GROUND_CONDITION_IDS.get(ground)
-    if ground_id is not None:
-        conditions["ground_condition"] = ground_id
+    if not cm.get("conditionDistribution"):
+        if cm.get("weather") in (1, 2, 3, 4):
+            conditions["weather"] = cm["weather"]
+        ground = cm.get("meta", {}).get("groundCondition", cm.get("ground_condition"))
+        ground_id = _GROUND_CONDITION_IDS.get(ground)
+        if ground_id is not None:
+            conditions["ground_condition"] = ground_id
     return conditions
 
 

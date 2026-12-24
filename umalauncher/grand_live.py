@@ -1,8 +1,10 @@
 """Packet-driven Grand Live picker. Future shop pages are estimates, not predictions."""
 import copy
 import hashlib
+import heapq
 import json
 import math
+import os
 import re
 import time
 from collections import Counter
@@ -255,7 +257,8 @@ def _reserve_deficit(b0, b1, b2, b3, b4, reserves):
 
 
 def rollout(selected, balance, pool, reserves, cycle, done, carried, song_page,
-            section, acquired, costs, kinds, lessons, tape, demands, seed, trial):
+            section, acquired, costs, kinds, lessons, tape, demands, seed, trial,
+            base_song_costs=None, base_demand=None):
     """One paid trajectory. Endpoints are buy, exposed carry, or stranded chain.
 
     Future choices see only their current page. Shared random tapes pair the
@@ -266,17 +269,26 @@ def rollout(selected, balance, pool, reserves, cycle, done, carried, song_page,
     goal = SONG_GOALS[section]
     period = 0 if section == 0 else 1 if section < 3 else 2
     check_highest = section <= 2
-    song_costs = {sid: costs[sid] for sid in pool}
-    reserves = dict(reserves) if reserves else {}
+    if base_song_costs is not None:
+        song_costs = base_song_costs
+        song_costs_shared = True
+    else:
+        song_costs = {sid: costs[sid] for sid in pool}
+        song_costs_shared = False
+    reserves_shared = bool(reserves)
+    reserves = reserves or {}
 
     # Track total PP demand across remaining songs incrementally in O(1).
-    dem0 = dem1 = dem2 = dem3 = dem4 = 0
-    for sc in song_costs.values():
-        dem0 += sc[0]
-        dem1 += sc[1]
-        dem2 += sc[2]
-        dem3 += sc[3]
-        dem4 += sc[4]
+    if base_demand is not None:
+        dem0, dem1, dem2, dem3, dem4 = base_demand
+    else:
+        dem0 = dem1 = dem2 = dem3 = dem4 = 0
+        for sc in song_costs.values():
+            dem0 += sc[0]
+            dem1 += sc[1]
+            dem2 += sc[2]
+            dem3 += sc[3]
+            dem4 += sc[4]
 
     b0, b1, b2, b3, b4 = balance
     bought = purchases = 0
@@ -298,14 +310,20 @@ def rollout(selected, balance, pool, reserves, cycle, done, carried, song_page,
         if kinds[choice] == 4:
             bought += 1
             if choice in song_costs:
+                if song_costs_shared:
+                    song_costs = dict(song_costs)
+                    song_costs_shared = False
                 del song_costs[choice]
                 dem0 -= cc[0]
                 dem1 -= cc[1]
                 dem2 -= cc[2]
                 dem3 -= cc[3]
                 dem4 -= cc[4]
-            if reserves:
-                reserves.pop(choice, None)
+            if choice in reserves:
+                if reserves_shared:
+                    reserves = dict(reserves)
+                    reserves_shared = False
+                del reserves[choice]
             if carried:
                 cycle, done, carried = 0, 1, False
             else:
@@ -495,21 +513,27 @@ class GrandLiveSuggester:
         # Work backwards to the preceding concert (or the start of this run).
         # A snapshot from the previous section identifies a carried page.
         history = []
-        scanned = 0
         try:
-            for path in sorted(Path(directory).glob("*_packet_*.json"), reverse=True):
-                if path.name >= before:
-                    continue
-                scanned += 1
-                if scanned > _MAX_RECOVERY_FILES:
-                    break
+            with os.scandir(directory) as entries:
+                recent = heapq.nlargest(
+                    _MAX_RECOVERY_FILES,
+                    (
+                        (entry.name, entry.path)
+                        for entry in entries
+                        if entry.name < before
+                        and entry.name.endswith(".json")
+                        and "_packet_" in entry.name
+                    ),
+                )
+            for name, path_str in recent:
+                path = Path(path_str)
                 packet = json.loads(path.read_bytes())
                 if not isinstance(packet, dict):
                     return
                 data = packet.get("data", packet)
                 if not isinstance(data, dict):
                     continue
-                if path.name.endswith("_out.json"):
+                if name.endswith("_out.json"):
                     history.append((True, {"square_id": data.get("square_id")}))
                     continue
                 data.update(data.get("single_mode_load_common") or {})
@@ -638,6 +662,15 @@ class GrandLiveSuggester:
         costs, kinds = self.costs, self.kinds
         tape = {}
         choices = []
+        base_song_costs = {sid: costs[sid] for sid in pool}
+        dem0 = dem1 = dem2 = dem3 = dem4 = 0
+        for sc in base_song_costs.values():
+            dem0 += sc[0]
+            dem1 += sc[1]
+            dem2 += sc[2]
+            dem3 += sc[3]
+            dem4 += sc[4]
+        base_demand = (dem0, dem1, dem2, dem3, dem4)
         old_deficit = _reserve_deficit(*balance_tuple, reserves) if reserves else 0
         for item in page:
             s = item["square_id"]
@@ -660,6 +693,7 @@ class GrandLiveSuggester:
                         s, balance_tuple, pool, reserves, self.cycle, self.lesson_count,
                         self.carried_song_page, song_page, section, acquired, costs, kinds,
                         self.pools[period], tape, None, seed, trial,
+                        base_song_costs=base_song_costs, base_demand=base_demand,
                     )
                     for trial in range(TRIALS)
                 ]
