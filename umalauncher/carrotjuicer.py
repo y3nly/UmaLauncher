@@ -168,6 +168,8 @@ class CarrotJuicer:
         self._rect_lock = threading.Lock()
         self._rect_versions = {name: 0 for name in self.WINDOW_RECT_FIELDS}
         self._event_lock = threading.RLock()
+        self._helper_render_lock = threading.RLock()
+        self._pending_helper_refresh = False
         self._close_transients_requested = False
         self._synced_race_history_count = 0
 
@@ -808,12 +810,14 @@ class CarrotJuicer:
         self.open_event_window = False
         self.close_active_event_drawer()
         self._close_transients_requested = False
-        self.last_helper_data = None
-        self.last_data = None
-        self.completed_races = []
-        self.extra_race_info = []
-        if hasattr(self, "skill_data"):
-            self.skill_data = None
+        with getattr(self, "_helper_render_lock", nullcontext()):
+            self._pending_helper_refresh = False
+            self.last_helper_data = None
+            self.last_data = None
+            self.completed_races = []
+            self.extra_race_info = []
+            if hasattr(self, "skill_data"):
+                self.skill_data = None
 
         skill_browser = self.skill_browser
         self.skill_browser = None
@@ -1822,45 +1826,65 @@ class CarrotJuicer:
                 "This should not happen. You may contact the developer about this issue.",
             )
 
+    def request_helper_refresh(self):
+        """Schedule a coalesced helper redraw on the CarrotJuicer thread."""
+        if not self._is_stopping():
+            self._pending_helper_refresh = True
+
+    def refresh_helper_table(self):
+        """Re-render the latest helper packet safely without allowing stale overwrites."""
+        if self._is_stopping():
+            return
+        with getattr(self, "_helper_render_lock", nullcontext()):
+            self._pending_helper_refresh = False
+            latest = self.last_helper_data
+            if latest and self.browser and self.browser.alive():
+                self.update_helper_table(latest)
+
     def update_helper_table(self, data, purchase_confirmed=False):
         if self._is_stopping():
             return
 
-        overlay_html = self.helper_table.create_helper_elements(data, self.last_helper_data)
-        self.last_helper_data = data
-        if not overlay_html:
-            return
+        with getattr(self, "_helper_render_lock", nullcontext()):
+            self._pending_helper_refresh = False
+            overlay_html = self.helper_table.create_helper_elements(data, self.last_helper_data)
+            self.last_helper_data = data
+            if not overlay_html:
+                return
 
-        helper_mode = self.get_helper_ui_mode()
-        mode_changed = helper_mode != self.active_helper_mode
-        if mode_changed or not self.browser:
-            self.open_helper()
+            helper_mode = self.get_helper_ui_mode()
+            mode_changed = helper_mode != self.active_helper_mode
+            if mode_changed or not self.browser:
+                self.open_helper()
 
-        if helper_mode == self.HELPER_UI_MODERN:
-            self.update_modern_dashboard(self.browser, overlay_html, purchase_confirmed)
-        elif self.browser:
-            self.browser.execute_script(
-                """
-                window.UL_DATA.overlay_html = arguments[0];
-                if (window.set_schedule_button_enabled) {
-                    window.set_schedule_button_enabled(arguments[1]);
-                }
-                window.update_overlay();
-                """,
-                overlay_html,
-                self.helper_table.show_schedule_optimizer_button,
-            )
+            if helper_mode == self.HELPER_UI_MODERN:
+                self.update_modern_dashboard(self.browser, overlay_html, purchase_confirmed)
+            elif self.browser:
+                self.browser.execute_script(
+                    """
+                    window.UL_DATA.overlay_html = arguments[0];
+                    if (window.set_schedule_button_enabled) {
+                        window.set_schedule_button_enabled(arguments[1]);
+                    }
+                    window.update_overlay();
+                    """,
+                    overlay_html,
+                    self.helper_table.show_schedule_optimizer_button,
+                )
 
     def update_modern_dashboard(self, browser, dashboard_html, purchase_confirmed=False):
         if not (browser and dashboard_html):
             return
         dashboard_metrics = browser.execute_script(
-            "return window.UL_UPDATE_DASHBOARD(arguments[0], arguments[1]);",
+            """
+            const metrics = window.UL_UPDATE_DASHBOARD(arguments[0], arguments[1]);
+            if (window.UL_SET_GL_SUGGESTIONS) {
+                window.UL_SET_GL_SUGGESTIONS(arguments[2], arguments[3]);
+            }
+            return metrics;
+            """,
             dashboard_html,
             self.helper_table.show_schedule_optimizer_button,
-        )
-        browser.execute_script(
-            "return window.UL_SET_GL_SUGGESTIONS(arguments[0], arguments[1]);",
             self.helper_table.grand_live_suggestion,
             purchase_confirmed,
         )
@@ -2073,31 +2097,38 @@ class CarrotJuicer:
         process = None
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as diagnostics:
             try:
-                with condition or nullcontext():
-                    if condition and (
-                        self._skill_sim_stop
-                        or (expected_generation is not None and expected_generation != self._skill_sim_generation)
-                    ):
-                        return {}
-                    process = subprocess.Popen(
-                        [exe_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics,
-                        text=True, encoding="utf-8", env=dict(os.environ, GLOBALSIM_OUTPUT="json"),
-                        # A below-normal worker can starve for minutes under load.
-                        # Limit CPU use with the batch thread cap instead.
-                        creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                                       | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)),
-                    )
-                    if condition:
+                if condition:
+                    with condition:
+                        if (
+                            self._skill_sim_stop
+                            or (expected_generation is not None and expected_generation != self._skill_sim_generation)
+                        ):
+                            return {}
+                process = subprocess.Popen(
+                    [exe_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics,
+                    text=True, encoding="utf-8", env=dict(os.environ, GLOBALSIM_OUTPUT="json"),
+                    # A below-normal worker can starve for minutes under load.
+                    # Limit CPU use with the batch thread cap instead.
+                    creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                   | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)),
+                )
+                if condition:
+                    with condition:
+                        if (
+                            self._skill_sim_stop
+                            or (expected_generation is not None and expected_generation != self._skill_sim_generation)
+                        ):
+                            return {}
                         self._skill_sim_process = process
 
                 with process.stdin, process.stdout:
                     result = skill_globalsim.evaluate(
                         process, os.path.dirname(exe_path), payload, skill_data_path, on_progress
                     )
-                if process.wait():
+                if process.wait(timeout=15):
                     raise ValueError(f"GlobalSim exited with code {process.returncode}")
                 return result
-            except (ValueError, OSError, KeyError) as exc:
+            except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as exc:
                 if expected_generation is None or (
                     not self._skill_sim_stop and expected_generation == self._skill_sim_generation
                 ):
@@ -2107,7 +2138,10 @@ class CarrotJuicer:
             finally:
                 if process is not None and process.poll() is None:
                     process.kill()
-                    process.wait()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
                 if condition:
                     with condition:
                         if self._skill_sim_process is process:
@@ -2329,6 +2363,9 @@ class CarrotJuicer:
             self.save_last_browser_rect()
 
         self.reset_browser = False
+
+        if getattr(self, "_pending_helper_refresh", False):
+            self.refresh_helper_table()
 
         if getattr(self, "open_event_window", False):
             self.open_event_window = False

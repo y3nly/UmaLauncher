@@ -643,21 +643,46 @@ class HelperTable:
         self.preset_dict, self.selected_preset = self.carrotjuicer.threader.settings.get_helper_table_data()
 
     def update_presets(self, preset_dict, selected_preset):
-        self.preset_dict = preset_dict
-        self.selected_preset = selected_preset
-        if self.carrotjuicer.last_helper_data and self.carrotjuicer.browser and self.carrotjuicer.browser.alive():
+        lock = getattr(self.carrotjuicer, "_helper_render_lock", None)
+        if lock is not None:
+            with lock:
+                self.preset_dict = preset_dict
+                self.selected_preset = selected_preset
+                self._missing_preset_names = set()
+        else:
+            self.preset_dict = preset_dict
+            self.selected_preset = selected_preset
+            self._missing_preset_names = set()
+        if hasattr(self.carrotjuicer, "request_helper_refresh"):
+            self.carrotjuicer.request_helper_refresh()
+        elif self.carrotjuicer.last_helper_data and self.carrotjuicer.browser and self.carrotjuicer.browser.alive():
             self.carrotjuicer.update_helper_table(self.carrotjuicer.last_helper_data)
+
+    def _resolve_preset(self, preset_name, settings):
+        preset_dict = getattr(self, "preset_dict", None) or {}
+        if preset_name in preset_dict:
+            return preset_dict[preset_name]
+        missing = getattr(self, "_missing_preset_names", None)
+        if missing is not None and preset_name in missing:
+            return self.selected_preset
+        resolved = settings.get_preset_with_name(preset_name)
+        if resolved.name != preset_name:
+            if missing is None:
+                self._missing_preset_names = {preset_name}
+            else:
+                missing.add(preset_name)
+        return resolved
 
     def _select_preset_for_scenario(self, scenario_id):
         settings = self.carrotjuicer.threader.settings
         if settings["training_helper_table_scenario_presets_enabled"]:
             scenario_preset = settings["training_helper_table_scenario_presets"].get(str(scenario_id))
             if scenario_preset and self.selected_preset.name != scenario_preset:
-                self.selected_preset = settings.get_preset_with_name(scenario_preset)
+                self.selected_preset = self._resolve_preset(scenario_preset, settings)
         else:
             general_preset = settings["training_helper_table_preset"]
             if self.selected_preset.name != general_preset:
-                self.selected_preset = settings.get_preset_with_name(general_preset)
+                self.selected_preset = self._resolve_preset(general_preset, settings)
 
     def create_helper_elements(self, data, last_data) -> str:
         """Creates the helper elements for the given response packet."""
