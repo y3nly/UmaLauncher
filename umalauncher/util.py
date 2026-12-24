@@ -51,12 +51,27 @@ def get_asset(asset_path):
     return path
 
 
+SCENARIO_ASSET_FOLDERS = frozenset(("gm", "gl", "uaf", "gff", "rmu", "dreams", "mant"))
+_SCENARIO_ASSET_URL_BASE = "http://127.0.0.1:3150/scenario-assets"
+
+
 @functools.lru_cache(maxsize=None)
 def get_helper_artwork_url(filename):
     """Use an absolute loopback URL so the Legacy helper can load it too."""
     if os.path.isfile(get_asset(f"_assets/training_helper/{filename}")):
         return f"http://127.0.0.1:3150/training-helper/assets/{filename}"
     return None
+
+
+def _scenario_asset_url(asset_rel_path):
+    """Return a cached loopback URL for allowlisted scenario PNG assets."""
+    normalized = asset_rel_path.replace("\\", "/").lstrip("/")
+    if normalized.startswith("_assets/"):
+        normalized = normalized[len("_assets/"):]
+    scenario = normalized.split("/", 1)[0]
+    if scenario not in SCENARIO_ASSET_FOLDERS:
+        return None
+    return f"{_SCENARIO_ASSET_URL_BASE}/{normalized}"
 
 
 def log_reset():
@@ -296,10 +311,12 @@ def get_gm_fragment_dict(force=False):
         logger.debug("Loading Grand Master fragment images...")
         tmp_gm_fragment_dict = {}
         for i in range(0, 23):
-            asset_path = get_asset(f"_assets/gm/frag_{i:02}.png")
-            if not os.path.exists(asset_path):
+            rel_path = f"_assets/gm/frag_{i:02}.png"
+            if not os.path.isfile(get_asset(rel_path)):
                 continue
-            tmp_gm_fragment_dict[i] = _encode_png_data_url(asset_path, (36, 36))
+            tmp_gm_fragment_dict[i] = _scenario_asset_url(rel_path)
+        if force:
+            gm_fragment_dict.clear()
         gm_fragment_dict.update(tmp_gm_fragment_dict)
     return gm_fragment_dict
 
@@ -315,11 +332,16 @@ def assets_folder_images_to_dict(folder, size=None):
         )
         return img_dict
 
-    for image_name in os.listdir(assets_folder):
+    normalized_folder = folder.replace("\\", "/").rstrip("/")
+    for image_name in sorted(os.listdir(assets_folder)):
         if not image_name.endswith(".png"):
             continue
-        asset_path = os.path.join(assets_folder, image_name)
-        img_dict[image_name[:-4]] = _encode_png_data_url(asset_path, size)
+        url = _scenario_asset_url(f"{normalized_folder}/{image_name}")
+        if url is not None:
+            img_dict[image_name[:-4]] = url
+        else:
+            asset_path = os.path.join(assets_folder, image_name)
+            img_dict[image_name[:-4]] = _encode_png_data_url(asset_path, size)
     return img_dict
 
 
@@ -329,6 +351,8 @@ uaf_sport_image_dict = {}
 def get_uaf_sport_image_dict(force=False):
     if force or not uaf_sport_image_dict:
         logger.debug("Loading Uma Ability Fragment images...")
+        if force:
+            uaf_sport_image_dict.clear()
         uaf_sport_image_dict.update(assets_folder_images_to_dict("_assets/uaf/sports"))
     return uaf_sport_image_dict
 
@@ -339,6 +363,8 @@ uaf_genre_image_dict = {}
 def get_uaf_genre_image_dict(force=False):
     if force or not uaf_genre_image_dict:
         logger.debug("Loading Uma Ability Fragment images...")
+        if force:
+            uaf_genre_image_dict.clear()
         uaf_genre_image_dict.update(assets_folder_images_to_dict("_assets/uaf/genres"))
     return uaf_genre_image_dict
 
@@ -352,7 +378,9 @@ def get_gl_token_dict(force=False):
         token_folder = "_assets/gl/tokens"
         if not os.path.exists(get_asset(token_folder)):
             return gl_token_dict
-        gl_token_dict.update(assets_folder_images_to_dict(token_folder, (36, 36)))
+        if force:
+            gl_token_dict.clear()
+        gl_token_dict.update(assets_folder_images_to_dict(token_folder))
     return gl_token_dict
 
 
@@ -362,6 +390,8 @@ gff_veg_image_dict = {}
 def get_gff_veg_image_dict(force=False):
     if force or not gff_veg_image_dict:
         logger.debug("Loading Vegetable images...")
+        if force:
+            gff_veg_image_dict.clear()
         gff_veg_image_dict.update(assets_folder_images_to_dict("_assets/gff/vegetables"))
     return gff_veg_image_dict
 
@@ -372,6 +402,8 @@ rmu_image_dict = {}
 def get_rmu_image_dict(force=False):
     if force or not rmu_image_dict:
         logger.debug("Loading RMU images...")
+        if force:
+            rmu_image_dict.clear()
         rmu_image_dict.update(assets_folder_images_to_dict("_assets/rmu"))
     return rmu_image_dict
 
@@ -382,6 +414,8 @@ dreams_image_dict = {}
 def get_dreams_image_dict(force=False):
     if force or not dreams_image_dict:
         logger.debug("Loading Beyond Dreams images...")
+        if force:
+            dreams_image_dict.clear()
         dreams_image_dict.update(assets_folder_images_to_dict("_assets/dreams"))
     return dreams_image_dict
 
@@ -392,6 +426,8 @@ mant_image_dict = {}
 def get_mant_image_dict(force=False):
     if force or not mant_image_dict:
         logger.debug("Loading MANT images...")
+        if force:
+            mant_image_dict.clear()
         mant_image_dict.update(assets_folder_images_to_dict("_assets/mant"))
     return mant_image_dict
 

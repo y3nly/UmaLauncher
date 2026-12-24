@@ -85,8 +85,8 @@ class GrandmastersHelperTests(unittest.TestCase):
 
     def render(self, packet, previous=None):
         html = self.helper.create_helper_elements(packet, previous)
-        # Keep failure messages readable when several slots embed the same image.
-        return re.sub(r'data:image/png;base64,[A-Za-z0-9+/=]+', 'embedded-icon', html)
+        self.assertNotIn("data:image/png;base64,", html)
+        return html
 
     def test_modern_displays_reported_slots_wisdom_and_action_rewards(self):
         html = self.render(grandmasters_turn())

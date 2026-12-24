@@ -85,6 +85,8 @@ class HelperAndServerFunctionalTests(unittest.TestCase):
             rendered.index('class="modern-gl-panel"'),
         )
         self.assertIn('src="http://127.0.0.1:3150/training-helper/assets/race_banners/9020.webp"', rendered)
+        self.assertIn('src="http://127.0.0.1:3150/scenario-assets/gl/tokens/dance.png"', rendered)
+        self.assertNotIn("data:image/png;base64,", rendered)
         self.assertIn('title="Race without artwork">Race without artwork</span>', rendered)
         token_positions = [
             rendered.index(f'aria-label="{label} {value}"')
@@ -126,6 +128,48 @@ class HelperAndServerFunctionalTests(unittest.TestCase):
             with self.subTest(path=path), client.get(f"/training-helper/assets/{path}") as image:
                 self.assertEqual(image.status_code, 200)
                 self.assertEqual(image.mimetype, "image/webp")
+
+        for path in (
+            "gm/frag_01.png",
+            "gl/tokens/dance.png",
+            "mant/coin.png",
+            "uaf/sports/2101.png",
+            "uaf/genres/2100.png",
+            "gff/vegetables/pt.png",
+            "rmu/101.png",
+            "dreams/0.png",
+        ):
+            with self.subTest(scenario_path=path), client.get(f"/scenario-assets/{path}") as image:
+                self.assertEqual(image.status_code, 200)
+                self.assertEqual(image.mimetype, "image/png")
+                self.assertTrue(image.data.startswith(b"\x89PNG"))
+                self.assertIn("max-age=86400", image.headers.get("Cache-Control", ""))
+
+        for blocked in (
+            "/scenario-assets/globalsim/race_engine_rs_v2.exe",
+            "/scenario-assets/training_helper/guts.png",
+            "/scenario-assets/icon/global/default.ico",
+            "/scenario-assets/gm/../training_helper/guts.png",
+            "/scenario-assets/gm/not_a_png.txt",
+        ):
+            with self.subTest(blocked=blocked), client.get(blocked) as response:
+                self.assertEqual(response.status_code, 404)
+
+        for loader in (
+            helper_table.util.get_gm_fragment_dict,
+            helper_table.util.get_gl_token_dict,
+            helper_table.util.get_uaf_sport_image_dict,
+            helper_table.util.get_uaf_genre_image_dict,
+            helper_table.util.get_gff_veg_image_dict,
+            helper_table.util.get_rmu_image_dict,
+            helper_table.util.get_dreams_image_dict,
+            helper_table.util.get_mant_image_dict,
+        ):
+            mapping = loader(force=True)
+            self.assertTrue(mapping)
+            for url in mapping.values():
+                self.assertTrue(url.startswith("http://127.0.0.1:3150/scenario-assets/"), url)
+                self.assertTrue(url.endswith(".png"), url)
 
         self.assertEqual(client.post("/open-event-window").status_code, 200)
         self.assertTrue(juicer.open_event_window)

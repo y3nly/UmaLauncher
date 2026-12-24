@@ -58,6 +58,18 @@ def training_helper_asset(filename):
     )
 
 
+@app.route("/scenario-assets/<scenario>/<path:filename>")
+def scenario_asset(scenario, filename):
+    if scenario not in util.SCENARIO_ASSET_FOLDERS or not filename.lower().endswith(".png"):
+        return "", 404
+    return send_from_directory(
+        util.get_asset(f"_assets/{scenario}"),
+        filename,
+        mimetype="image/png",
+        max_age=86400,
+    )
+
+
 @app.route("/open-skill-window", methods=["POST"])
 def open_skills_window():
     juicer = _get_carrotjuicer()
